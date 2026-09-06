@@ -1,0 +1,103 @@
+// Package remote は git の origin URL から「どのフォージの、どの owner/repo か」を割り出す。
+package remote
+
+import (
+	"fmt"
+	"os/exec"
+	"strings"
+)
+
+// Target は origin から読み取れた宛先。
+// フォージとして解釈できなかった場合は Host が空になる。
+type Target struct {
+	Host  string // 例 "github.com", "code.ledyba.org"。フォージでなければ空
+	Owner string
+	Repo  string
+}
+
+// IsForge は、この宛先がフォージ上のリポジトリとして解決できたかを返す。
+func (t Target) IsForge() bool { return t.Host != "" && t.Owner != "" }
+
+// FromGit は dir（空ならカレントディレクトリ）の origin URL を読んで解析する。
+// linked worktree や submodule の中でも、git 自身がそこの設定を解決するので追加の処理は要らない。
+func FromGit(dir string) (Target, string, error) {
+	args := []string{}
+	if dir != "" {
+		args = append(args, "-C", dir)
+	}
+	args = append(args, "remote", "get-url", "origin")
+
+	out, err := exec.Command("git", args...).Output()
+	if err != nil {
+		return Target{}, "", fmt.Errorf("origin の URL を読めない（git リポジトリの中で実行しているか、--repo / --host を渡す）: %w", err)
+	}
+	url := strings.TrimSpace(string(out))
+	return Parse(url), url, nil
+}
+
+// Parse は origin URL を解析する。フォージとして解釈できない形なら空の Target を返す。
+// エラーにしないのは、「フォージ無し」が正常な状態だから（例 backup:/srv/git/outsider-science-lab/narikiri）。
+func Parse(url string) Target {
+	s := url
+
+	switch {
+	case strings.Contains(s, "://"):
+		// scheme 付き: https://host/owner/repo, ssh://git@host:2222/owner/repo
+		i := strings.Index(s, "://")
+		s = s[i+3:]
+		if at := strings.LastIndex(hostPart(s), "@"); at >= 0 {
+			s = s[at+1:]
+		}
+		host, path, ok := strings.Cut(s, "/")
+		if !ok {
+			return Target{}
+		}
+		return build(stripPort(host), path)
+
+	case strings.Contains(s, ":"):
+		// scp 風: git@host:owner/repo.git / backup:/srv/git/outsider-science-lab/narikiri
+		hostish, path, _ := strings.Cut(s, ":")
+		if at := strings.LastIndex(hostish, "@"); at >= 0 {
+			hostish = hostish[at+1:]
+		}
+		// 絶対パスは owner/repo ではなくファイルシステム上の場所を指している。
+		if strings.HasPrefix(path, "/") {
+			return Target{}
+		}
+		return build(hostish, path)
+	}
+
+	// ローカルパスなど
+	return Target{}
+}
+
+// hostPart は最初の "/" までを返す。scheme を剥がした直後の userinfo@host:port を切り出すのに使う。
+func hostPart(s string) string {
+	if i := strings.Index(s, "/"); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+func stripPort(host string) string {
+	if i := strings.LastIndex(host, ":"); i >= 0 {
+		return host[:i]
+	}
+	return host
+}
+
+// build は host とパス部分から Target を組み立てる。
+// owner/repo ちょうど2階層でなければフォージ扱いしない（推測しない）。
+func build(host, path string) Target {
+	path = strings.TrimPrefix(path, "/")
+	path = strings.TrimSuffix(path, ".git")
+	path = strings.TrimSuffix(path, "/")
+	if host == "" || path == "" {
+		return Target{}
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return Target{}
+	}
+	return Target{Host: host, Owner: parts[0], Repo: parts[1]}
+}
