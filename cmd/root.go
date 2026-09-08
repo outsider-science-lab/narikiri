@@ -29,7 +29,8 @@ var rootCmd = &cobra.Command{
 
 宛先は origin の URL から判定し、ホストごとに GH_TOKEN / FGJ_TOKEN を
 使い分ける。フォージでない origin では名義だけを設定する。`,
-	SilenceUsage: true,
+	SilenceUsage:  true,
+	SilenceErrors: true, // エラーは Execute で一度だけ出す
 }
 
 func Execute() {

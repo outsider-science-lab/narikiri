@@ -22,6 +22,10 @@ as-character run sakurai-koto -- fgj pr create
 | Forgejo を設定したホスト | `FGJ_TOKEN` / `FGJ_HOST`（bot の PAT）+ bot 名義 |
 | 上記以外・`owner/repo` の形にならない SSH パス | コミット名義のみ（`fallback_identity`） |
 
+フォージ上のリポジトリなのに**そのホストの設定を持っていない場合はエラーで止まる**。
+黙って通すと `gh` / `fgj` が自分の設定ファイルにある人間のトークンへフォールバックし、
+bot のつもりで人間の名義で PR やコメントが作られてしまうため。
+
 GitHub App のインストール ID は設定に持たない。`owner` から実行時に引くので、
 App を新しい org に入れても設定を触らずにそこで動く。
 

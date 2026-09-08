@@ -161,3 +161,24 @@ func TestEnvNoForge(t *testing.T) {
 		t.Errorf("GIT_AUTHOR_NAME = %q, want fallback_identity", env["GIT_AUTHOR_NAME"])
 	}
 }
+
+// 設定を持たないフォージホストは、黙って通さずエラーにする。
+// 通すと gh / fgj が人間のトークンにフォールバックし、名義が静かに混ざる。
+func TestTokenUnconfiguredForgeHostFails(t *testing.T) {
+	c := newTestCharacter(t)
+	cache, err := tokencache.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := Resolve(c, remote.Target{Host: "gitlab.com", Owner: "owner", Repo: "repo"})
+	if _, err := p.Env(t.Context(), cache); err == nil {
+		t.Fatal("設定を持たないフォージホストでエラーにならなかった")
+	}
+
+	// フォージでない origin は従来どおり名義だけ付けて通す。
+	p = Resolve(c, remote.Parse("backup:/srv/git/outsider-science-lab/narikiri"))
+	if _, err := p.Env(t.Context(), cache); err != nil {
+		t.Fatalf("フォージ無しの origin は通すべき: %v", err)
+	}
+}

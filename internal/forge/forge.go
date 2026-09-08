@@ -53,13 +53,23 @@ func Resolve(c *character.Character, t remote.Target) *Plan {
 	return p
 }
 
-// Token はこの宛先の認証トークンを返す。フォージでなければ空文字。
+// Token はこの宛先の認証トークンを返す。
+//
+// 宛先がフォージなのにそのホストの設定を持っていない場合はエラーにする。
+// 黙って空を返すと gh / fgj は自分の設定ファイルにある**人間の**トークンへ
+// フォールバックし、bot のつもりで人間の名義で PR やコメントが作られる。
+// 名義が混ざったことに誰も気づけないので、通してはいけない。
 func (p *Plan) Token(ctx context.Context, cache *tokencache.Cache) (string, error) {
 	switch p.Kind() {
 	case character.KindGitHubApp:
 		return githubToken(ctx, p, cache)
 	case character.KindForgejo:
 		return forgejoToken(p)
+	}
+	if p.Target.IsForge() {
+		return "", fmt.Errorf(
+			"%s は %s の設定を持っていない。このまま実行すると gh / fgj が人間のトークンを使ってしまうので止める（`as-character setup %s --host %s`）",
+			p.Character.Name, p.Target.Host, p.Character.Name, p.Target.Host)
 	}
 	return "", nil
 }
