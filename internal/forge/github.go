@@ -4,28 +4,23 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 
 	"github.com/bradleyfalzon/ghinstallation/v2"
 	"github.com/google/go-github/v88/github"
 
-	"github.com/outsider-science-lab/narikiri/internal/character"
+	"github.com/outsider-science-lab/narikiri/internal/config"
 	"github.com/outsider-science-lab/narikiri/internal/tokencache"
 )
 
 // AppsTransport は App 自身（installation ではない）として API を叩く transport を作る。
 // setup と installation の解決に使う。
-func AppsTransport(c *character.Character, f *character.Forge) (*ghinstallation.AppsTransport, error) {
-	pem, err := os.ReadFile(c.Path(f.PrivateKey))
-	if err != nil {
-		return nil, fmt.Errorf("private key を読めない: %w", err)
-	}
-	return ghinstallation.NewAppsTransport(http.DefaultTransport, f.AppID, pem)
+func AppsTransport(f *config.Forge) (*ghinstallation.AppsTransport, error) {
+	return ghinstallation.NewAppsTransport(http.DefaultTransport, f.AppID, []byte(f.PrivateKey))
 }
 
 // AppClient は App の JWT で認証する GitHub クライアント。
-func AppClient(c *character.Character, f *character.Forge) (*github.Client, error) {
-	atr, err := AppsTransport(c, f)
+func AppClient(f *config.Forge) (*github.Client, error) {
+	atr, err := AppsTransport(f)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +56,7 @@ func githubToken(ctx context.Context, p *Plan, cache *tokencache.Cache) (string,
 		return tok, nil
 	}
 
-	atr, err := AppsTransport(p.Character, p.Forge)
+	atr, err := AppsTransport(p.Forge)
 	if err != nil {
 		return "", err
 	}

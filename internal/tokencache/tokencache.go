@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/outsider-science-lab/narikiri/internal/atomicfile"
 )
 
 // margin は「まだ使える」と見なす残り時間の下限。
@@ -67,33 +69,7 @@ func (c *Cache) Put(character, host, key, token string, expiresAt time.Time) err
 	if err != nil {
 		return err
 	}
-
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if tmp != nil {
-			os.Remove(tmp.Name())
-		}
-	}()
-
-	if err := tmp.Chmod(0o600); err != nil {
-		return err
-	}
-	if _, err := tmp.Write(buf); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	name := tmp.Name()
-	tmp = nil
-	if err := os.Rename(name, path); err != nil {
-		os.Remove(name)
-		return err
-	}
-	return nil
+	return atomicfile.Write(path, buf, 0o600)
 }
 
 // Clear はキャッシュを消す（setup がトークンを取り直すときに使う）。

@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/outsider-science-lab/narikiri/internal/character"
+	"github.com/outsider-science-lab/narikiri/internal/config"
 )
 
 var listCmd = &cobra.Command{
@@ -14,13 +14,13 @@ var listCmd = &cobra.Command{
 	Short: "キャラクターと、設定済みのホストを並べる",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		names, err := character.List(charactersDir)
+		cfg, err := config.Load(configPath)
 		if err != nil {
 			return err
 		}
 		out := cmd.OutOrStdout()
-		for _, name := range names {
-			c, err := character.Load(charactersDir, name)
+		for _, name := range cfg.Names() {
+			c, err := cfg.Character(name)
 			if err != nil {
 				fmt.Fprintf(out, "%s\t(設定を読めない: %v)\n", name, err)
 				continue

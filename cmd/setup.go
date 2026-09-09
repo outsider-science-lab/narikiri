@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
-	"github.com/outsider-science-lab/narikiri/internal/character"
+	"github.com/outsider-science-lab/narikiri/internal/config"
 	"github.com/outsider-science-lab/narikiri/internal/forge"
 	"github.com/outsider-science-lab/narikiri/internal/tokencache"
 )
@@ -32,7 +32,7 @@ var setupCmd = &cobra.Command{
 	Long: `指定したホストで、そのキャラクターが名乗るための設定を作る。
 
 github.com では、GitHub App の秘密鍵と app_id から slug と bot ユーザー ID を引いて
-character.yaml に書く。インストール先の選択はしない（実行時に owner から引くので、
+config.yaml に書く。インストール先の選択はしない（実行時に owner から引くので、
 App を新しい org に入れても設定を触らずに動く）。
 
 Forgejo では bot 用のユーザーアカウントを admin API で作り、その名義の
@@ -45,13 +45,19 @@ personal access token を発行して保存する。`,
 			return fmt.Errorf("--host が要る")
 		}
 		name := args[0]
-		c, err := character.LoadOrNew(charactersDir, name)
+		cfg, err := config.LoadOrEmpty(configPath)
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Join(c.Dir(), flagHost), 0o755); err != nil {
-			return err
+		if cfg.Characters == nil {
+			cfg.Characters = map[string]*config.Character{}
 		}
+		c := cfg.Characters[name]
+		if c == nil {
+			c = &config.Character{Forges: map[string]*config.Forge{}}
+			cfg.Characters[name] = c
+		}
+		c.Name = name
 
 		if flagHost == "github.com" {
 			err = setupGitHub(cmd, c)
@@ -62,7 +68,7 @@ personal access token を発行して保存する。`,
 			return err
 		}
 
-		if err := c.Save(); err != nil {
+		if err := cfg.Save(configPath); err != nil {
 			return err
 		}
 		// 名義が変わった以上、古い宛先で取ったトークンは信用しない。
@@ -73,17 +79,17 @@ personal access token を発行して保存する。`,
 		if err := cache.Clear(name); err != nil {
 			return err
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s を書いたでケロ🐸\n", filepath.Join(c.Dir(), character.ConfigName))
+		fmt.Fprintf(cmd.OutOrStdout(), "%s を書いたでケロ🐸\n", configPath)
 		return nil
 	},
 }
 
-func setupGitHub(cmd *cobra.Command, c *character.Character) error {
+func setupGitHub(cmd *cobra.Command, c *config.Character) error {
 	f := c.Forges[flagHost]
 	if f == nil {
-		f = &character.Forge{Kind: character.KindGitHubApp}
+		f = &config.Forge{Kind: config.KindGitHubApp}
 		if c.Forges == nil {
-			c.Forges = map[string]*character.Forge{}
+			c.Forges = map[string]*config.Forge{}
 		}
 		c.Forges[flagHost] = f
 	}
@@ -92,21 +98,17 @@ func setupGitHub(cmd *cobra.Command, c *character.Character) error {
 		f.AppID = setupAppID
 	}
 	if setupPrivateKey != "" {
-		dst := filepath.Join(flagHost, "private.pem")
 		pem, err := os.ReadFile(setupPrivateKey)
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(c.Path(dst), pem, 0o600); err != nil {
-			return err
-		}
-		f.PrivateKey = dst
+		f.PrivateKey = config.NormalizePEM(string(pem))
 	}
 	if f.AppID == 0 || f.PrivateKey == "" {
 		return fmt.Errorf("--app-id と --private-key が要る（GitHub App の設定画面から取る）")
 	}
 
-	cl, err := forge.AppClient(c, f)
+	cl, err := forge.AppClient(f)
 	if err != nil {
 		return err
 	}
@@ -132,7 +134,7 @@ func setupGitHub(cmd *cobra.Command, c *character.Character) error {
 	return nil
 }
 
-func setupForgejo(cmd *cobra.Command, c *character.Character) error {
+func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 	login := setupLogin
 	if login == "" {
 		login = c.Name
@@ -197,26 +199,21 @@ func setupForgejo(cmd *cobra.Command, c *character.Character) error {
 		return fmt.Errorf("token を発行できない: %w", err)
 	}
 
-	tokenFile := filepath.Join(flagHost, "token")
-	if err := os.WriteFile(c.Path(tokenFile), []byte(token.Token+"\n"), 0o600); err != nil {
-		return err
-	}
-
 	if c.Forges == nil {
-		c.Forges = map[string]*character.Forge{}
+		c.Forges = map[string]*config.Forge{}
 	}
-	c.Forges[flagHost] = &character.Forge{
-		Kind:      character.KindForgejo,
-		Login:     login,
-		UserID:    user.ID,
-		Email:     setupEmail,
-		TokenFile: tokenFile,
+	c.Forges[flagHost] = &config.Forge{
+		Kind:   config.KindForgejo,
+		Login:  login,
+		UserID: user.ID,
+		Email:  setupEmail,
+		Token:  token.Token,
 	}
 	if c.FallbackIdentity.IsZero() {
 		c.FallbackIdentity = c.Identity(flagHost)
 	}
 
-	fmt.Fprintf(out, "token を保存したでケロ🐸: %s\n", c.Path(tokenFile))
+	fmt.Fprintln(out, "token を発行したでケロ🐸")
 	fmt.Fprintf(out, "\n%s を対象リポジトリの collaborator に追加しないと PR を作れないかもしれないでケロ🐸\n", login)
 	return nil
 }
@@ -275,7 +272,7 @@ func randomPassword() (string, error) {
 func init() {
 	setupCmd.Flags().StringVar(&flagHost, "host", "", "設定するホスト（例 github.com, code.ledyba.org）")
 	setupCmd.Flags().Int64Var(&setupAppID, "app-id", 0, "GitHub App の App ID")
-	setupCmd.Flags().StringVar(&setupPrivateKey, "private-key", "", "GitHub App の秘密鍵（.pem）。character ディレクトリへコピーする")
+	setupCmd.Flags().StringVar(&setupPrivateKey, "private-key", "", "GitHub App の秘密鍵（.pem）。中身を設定ファイルに取り込む")
 	setupCmd.Flags().StringVar(&setupLogin, "login", "", "Forgejo の bot アカウント名（既定: キャラクター名）")
 	setupCmd.Flags().StringVar(&setupEmail, "email", "", "Forgejo の bot アカウントのメールアドレス")
 	setupCmd.Flags().StringVar(&setupFullName, "full-name", "", "Forgejo の bot アカウントの表示名（既定: login）")
