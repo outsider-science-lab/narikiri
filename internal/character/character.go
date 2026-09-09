@@ -122,11 +122,11 @@ func (c *Character) validate() error {
 		switch f.Kind {
 		case KindGitHubApp:
 			if f.AppID == 0 || f.PrivateKey == "" || f.Slug == "" || f.BotUserID == 0 {
-				return fmt.Errorf("forges.%s: app_id / private_key / slug / bot_user_id が要る（`as-character setup %s --host %s`）", host, c.Name, host)
+				return fmt.Errorf("forges.%s: app_id / private_key / slug / bot_user_id が要る（`narikiri setup %s --host %s`）", host, c.Name, host)
 			}
 		case KindForgejo:
 			if f.Login == "" || f.Email == "" || f.TokenFile == "" {
-				return fmt.Errorf("forges.%s: login / email / token_file が要る（`as-character setup %s --host %s`）", host, c.Name, host)
+				return fmt.Errorf("forges.%s: login / email / token_file が要る（`narikiri setup %s --host %s`）", host, c.Name, host)
 			}
 		default:
 			return fmt.Errorf("forges.%s: 未知の kind %q", host, f.Kind)

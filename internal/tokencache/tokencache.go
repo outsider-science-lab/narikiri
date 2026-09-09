@@ -32,7 +32,7 @@ func New() (*Cache, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Cache{root: filepath.Join(base, "as-character")}, nil
+	return &Cache{root: filepath.Join(base, "narikiri")}, nil
 }
 
 func (c *Cache) path(character, host, key string) string {

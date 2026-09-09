@@ -5,9 +5,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/outsider-science-lab/as-character/internal/character"
-	"github.com/outsider-science-lab/as-character/internal/remote"
-	"github.com/outsider-science-lab/as-character/internal/tokencache"
+	"github.com/outsider-science-lab/narikiri/internal/character"
+	"github.com/outsider-science-lab/narikiri/internal/remote"
+	"github.com/outsider-science-lab/narikiri/internal/tokencache"
 )
 
 // Plan は「この宛先ではこう振る舞う」という決定。ネットワークには触っていない。
@@ -68,7 +68,7 @@ func (p *Plan) Token(ctx context.Context, cache *tokencache.Cache) (string, erro
 	}
 	if p.Target.IsForge() {
 		return "", fmt.Errorf(
-			"%s は %s の設定を持っていない。このまま実行すると gh / fgj が人間のトークンを使ってしまうので止める（`as-character setup %s --host %s`）",
+			"%s は %s の設定を持っていない。このまま実行すると gh / fgj が人間のトークンを使ってしまうので止める（`narikiri setup %s --host %s`）",
 			p.Character.Name, p.Target.Host, p.Character.Name, p.Target.Host)
 	}
 	return "", nil
@@ -117,14 +117,14 @@ func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache) (map[string]str
 
 	// KEY_0 の空文字で既存の credential.helper 一覧をリセットし（人間の資格情報が
 	// 先に使われるのを防ぐ）、KEY_1 でトークンを返すヘルパーを登録する。
-	// $AS_CHARACTER_TOKEN はシングルクォートのまま渡し、ヘルパー実行時に展開させる。
-	env["AS_CHARACTER_TOKEN"] = token
+	// $NARIKIRI_TOKEN はシングルクォートのまま渡し、ヘルパー実行時に展開させる。
+	env["NARIKIRI_TOKEN"] = token
 	env["GIT_CONFIG_COUNT"] = "2"
 	env["GIT_CONFIG_KEY_0"] = "credential.helper"
 	env["GIT_CONFIG_VALUE_0"] = ""
 	env["GIT_CONFIG_KEY_1"] = "credential.helper"
 	env["GIT_CONFIG_VALUE_1"] = fmt.Sprintf(
-		`!f() { echo username=%s; echo "password=${AS_CHARACTER_TOKEN}"; }; f`, p.credentialUser())
+		`!f() { echo username=%s; echo "password=${NARIKIRI_TOKEN}"; }; f`, p.credentialUser())
 
 	return env, nil
 }

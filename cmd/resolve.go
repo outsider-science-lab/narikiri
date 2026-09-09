@@ -40,7 +40,7 @@ var resolveCmd = &cobra.Command{
 		}
 
 		if plan.Target.IsForge() && plan.Forge == nil {
-			fmt.Fprintf(out, "\n注意: %s は %s の設定を持っていない（`as-character setup %s --host %s`）\n",
+			fmt.Fprintf(out, "\n注意: %s は %s の設定を持っていない（`narikiri setup %s --host %s`）\n",
 				plan.Character.Name, plan.Target.Host, plan.Character.Name, plan.Target.Host)
 		}
 		return nil

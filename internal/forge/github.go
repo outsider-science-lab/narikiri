@@ -9,8 +9,8 @@ import (
 	"github.com/bradleyfalzon/ghinstallation/v2"
 	"github.com/google/go-github/v88/github"
 
-	"github.com/outsider-science-lab/as-character/internal/character"
-	"github.com/outsider-science-lab/as-character/internal/tokencache"
+	"github.com/outsider-science-lab/narikiri/internal/character"
+	"github.com/outsider-science-lab/narikiri/internal/tokencache"
 )
 
 // AppsTransport は App 自身（installation ではない）として API を叩く transport を作る。

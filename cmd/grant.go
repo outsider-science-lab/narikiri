@@ -6,7 +6,7 @@ import (
 	forgejo "codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3"
 	"github.com/spf13/cobra"
 
-	"github.com/outsider-science-lab/as-character/internal/character"
+	"github.com/outsider-science-lab/narikiri/internal/character"
 )
 
 var grantCmd = &cobra.Command{
@@ -17,7 +17,7 @@ var grantCmd = &cobra.Command{
 書き込み権限の collaborator として追加する。
 
 GitHub では App のインストールがこれに相当するので、このコマンドは要らない。`,
-	Example: `  as-character grant sakurai-koto --repo outsider-science-lab/narikiri --host code.ledyba.org`,
+	Example: `  narikiri grant sakurai-koto --repo outsider-science-lab/narikiri --host code.ledyba.org`,
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		plan, err := resolvePlan(args[0])

@@ -1,4 +1,4 @@
-// Package cmd は as-character のサブコマンドを定義する。
+// Package cmd は narikiri のサブコマンドを定義する。
 package cmd
 
 import (
@@ -10,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/outsider-science-lab/as-character/internal/character"
-	"github.com/outsider-science-lab/as-character/internal/forge"
-	"github.com/outsider-science-lab/as-character/internal/remote"
+	"github.com/outsider-science-lab/narikiri/internal/character"
+	"github.com/outsider-science-lab/narikiri/internal/forge"
+	"github.com/outsider-science-lab/narikiri/internal/remote"
 )
 
 var (
@@ -22,7 +22,7 @@ var (
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "as-character",
+	Use:   "narikiri",
 	Short: "キャラクター名義で git / gh / fgj を実行する",
 	Long: `キャラクター（GitHub App や Forgejo の bot アカウント）の認証と
 コミット名義を、そのコマンドのプロセス限定で設定して実行する。
