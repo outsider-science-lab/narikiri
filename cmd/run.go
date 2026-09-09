@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -32,6 +33,10 @@ var runCmd = &cobra.Command{
 			return err
 		}
 
+		if err := checkHostMismatch(plan.Target.Host, args[1:]); err != nil {
+			return err
+		}
+
 		path, err := exec.LookPath(args[1])
 		if err != nil {
 			return err
@@ -50,4 +55,35 @@ var runCmd = &cobra.Command{
 func init() {
 	addTargetFlags(runCmd)
 	rootCmd.AddCommand(runCmd)
+}
+
+// checkHostMismatch は、実行するコマンド自身が --hostname で別のホストを指していないか見る。
+//
+// GH_TOKEN / FGJ_TOKEN にホスト名は入っていないので、gh / fgj が判定したホストと
+// ラッパーが判定したホストがずれると、**別サーバー宛にそのトークンを送ってしまう**。
+// 送った先が弾くので操作自体は失敗するが、資格情報は既に渡っている。
+// ずれていたら実行前に止める。
+func checkHostMismatch(resolved string, argv []string) error {
+	if resolved == "" {
+		return nil
+	}
+	for i, a := range argv {
+		var host string
+		switch {
+		case strings.HasPrefix(a, "--hostname="):
+			host = strings.TrimPrefix(a, "--hostname=")
+		case a == "--hostname" && i+1 < len(argv):
+			host = argv[i+1]
+		default:
+			continue
+		}
+		if host != "" && host != resolved {
+			return fmt.Errorf(
+				"コマンドが --hostname %s を指しているのに、ラッパーは %s と判定している。"+
+					"このまま実行すると %s のトークンを %s へ送ってしまう"+
+					"（as-character にも --host %s --repo <owner>/<repo> を渡す）",
+				host, resolved, resolved, host, host)
+		}
+	}
+	return nil
 }
