@@ -5,20 +5,19 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/outsider-science-lab/narikiri/internal/character"
+	"github.com/outsider-science-lab/narikiri/internal/config"
 	"github.com/outsider-science-lab/narikiri/internal/forge"
 	"github.com/outsider-science-lab/narikiri/internal/remote"
 )
 
 var (
-	charactersDir string
-	flagRepo      string
-	flagHost      string
+	configPath string
+	flagRepo   string
+	flagHost   string
 )
 
 var rootCmd = &cobra.Command{
@@ -41,9 +40,8 @@ func Execute() {
 }
 
 func init() {
-	home, _ := os.UserHomeDir()
-	rootCmd.PersistentFlags().StringVar(&charactersDir, "characters-dir",
-		filepath.Join(home, ".claude", "@characters"), "キャラクター設定の置き場")
+	def, _ := config.DefaultPath()
+	rootCmd.PersistentFlags().StringVar(&configPath, "config", def, "設定ファイル")
 }
 
 // addTargetFlags は宛先を明示するフラグを付ける。
@@ -54,7 +52,11 @@ func addTargetFlags(c *cobra.Command) {
 
 // resolvePlan はキャラクターを読み、宛先を決めて Plan を組む。ネットワークには触らない。
 func resolvePlan(name string) (*forge.Plan, error) {
-	c, err := character.Load(charactersDir, name)
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		return nil, err
+	}
+	c, err := cfg.Character(name)
 	if err != nil {
 		return nil, err
 	}

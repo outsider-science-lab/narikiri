@@ -6,7 +6,7 @@ import (
 	forgejo "codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3"
 	"github.com/spf13/cobra"
 
-	"github.com/outsider-science-lab/narikiri/internal/character"
+	"github.com/outsider-science-lab/narikiri/internal/config"
 )
 
 var grantCmd = &cobra.Command{
@@ -24,7 +24,7 @@ GitHub では App のインストールがこれに相当するので、この�
 		if err != nil {
 			return err
 		}
-		if plan.Kind() != character.KindForgejo {
+		if plan.Kind() != config.KindForgejo {
 			return fmt.Errorf("Forgejo のホストでのみ使う（判定された宛先: %s / %s）", plan.Target.Host, orDash(string(plan.Kind())))
 		}
 		if plan.Target.Owner == "" || plan.Target.Repo == "" {

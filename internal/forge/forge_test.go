@@ -1,51 +1,47 @@
 package forge
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/outsider-science-lab/narikiri/internal/character"
+	"gopkg.in/yaml.v3"
+
+	"github.com/outsider-science-lab/narikiri/internal/config"
 	"github.com/outsider-science-lab/narikiri/internal/remote"
 	"github.com/outsider-science-lab/narikiri/internal/tokencache"
 )
 
-// newTestCharacter は Forgejo だけ設定済みのキャラクターを一時ディレクトリに作る。
+// newTestCharacter は github.com と code.ledyba.org を設定済みのキャラクターを作る。
 // GitHub 側はトークン発行にネットワークが要るので、ここでは名義の解決だけを見る。
-func newTestCharacter(t *testing.T) *character.Character {
+func newTestCharacter(t *testing.T) *config.Character {
 	t.Helper()
-	dir := t.TempDir()
-	charDir := filepath.Join(dir, "koto", "code.ledyba.org")
-	if err := os.MkdirAll(charDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(charDir, "token"), []byte("pat-xxxx\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
-	yaml := `name: koto
-fallback_identity:
-  name: koto[bot]
-  email: 42+koto[bot]@users.noreply.github.com
-forges:
-  github.com:
-    kind: github-app
-    app_id: 1
-    slug: koto
-    bot_user_id: 42
-    private_key: github.com/private.pem
-  code.ledyba.org:
-    kind: forgejo
-    login: koto
-    user_id: 7
-    email: koto@example.com
-    token_file: code.ledyba.org/token
+	src := `characters:
+  koto:
+    fallback_identity:
+      name: koto[bot]
+      email: 42+koto[bot]@users.noreply.github.com
+    forges:
+      github.com:
+        kind: github-app
+        app_id: 1
+        slug: koto
+        bot_user_id: 42
+        private_key: |
+          -----BEGIN RSA PRIVATE KEY-----
+          -----END RSA PRIVATE KEY-----
+      code.ledyba.org:
+        kind: forgejo
+        login: koto
+        user_id: 7
+        email: koto@example.com
+        token: pat-xxxx
 `
-	if err := os.WriteFile(filepath.Join(dir, "koto", character.ConfigName), []byte(yaml), 0o644); err != nil {
+	var cfg config.Config
+	if err := yaml.Unmarshal([]byte(src), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	c, err := character.Load(dir, "koto")
+	c, err := cfg.Character("koto")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,21 +54,21 @@ func TestResolveIdentity(t *testing.T) {
 	tests := []struct {
 		name      string
 		target    remote.Target
-		wantKind  character.Kind
+		wantKind  config.Kind
 		wantEmail string
 		wantEnv   []string
 	}{
 		{
 			name:      "GitHub App のホストでは bot の noreply 名義になる",
 			target:    remote.Target{Host: "github.com", Owner: "outsider-science-lab", Repo: "narikiri"},
-			wantKind:  character.KindGitHubApp,
+			wantKind:  config.KindGitHubApp,
 			wantEmail: "42+koto[bot]@users.noreply.github.com",
 			wantEnv:   []string{"GH_TOKEN"},
 		},
 		{
 			name:      "Forgejo では bot アカウントに登録したアドレスをそのまま使う",
 			target:    remote.Target{Host: "code.ledyba.org", Owner: "outsider-science-lab", Repo: "narikiri"},
-			wantKind:  character.KindForgejo,
+			wantKind:  config.KindForgejo,
 			wantEmail: "koto@example.com",
 			wantEnv:   []string{"FGJ_TOKEN", "FGJ_HOST"},
 		},

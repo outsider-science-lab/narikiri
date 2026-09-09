@@ -33,32 +33,37 @@ App を新しい org に入れても設定を触らずにそこで動く。
 
 ## 設定
 
-`~/.claude/@characters/<キャラクター名>/character.yaml`:
+`${XDG_CONFIG_HOME:-~/.config}/narikiri/config.yaml`（`--config` で変えられる）:
 
 ```yaml
-name: sakurai-koto
+characters:
+  sakurai-koto:
+    # origin がフォージでないリポジトリで使う名義
+    fallback_identity:
+      name: sakurai-koto[bot]
+      email: 123456789+sakurai-koto[bot]@users.noreply.github.com
 
-# origin がフォージでないリポジトリで使う名義
-fallback_identity:
-  name: sakurai-koto[bot]
-  email: 123456789+sakurai-koto[bot]@users.noreply.github.com
+    forges:
+      github.com:
+        kind: github-app
+        app_id: 1234567
+        client_id: Iv23li...
+        slug: sakurai-koto
+        bot_user_id: 123456789
+        private_key: |
+          -----BEGIN RSA PRIVATE KEY-----
+          ...
+          -----END RSA PRIVATE KEY-----
 
-forges:
-  github.com:
-    kind: github-app
-    app_id: 1234567
-    client_id: Iv23li...
-    slug: sakurai-koto
-    bot_user_id: 123456789
-    private_key: github.com/private.pem
-
-  code.ledyba.org:
-    kind: forgejo
-    login: sakurai-koto
-    user_id: 7
-    email: koto@example.com
-    token_file: code.ledyba.org/token
+      code.ledyba.org:
+        kind: forgejo
+        login: sakurai-koto
+        user_id: 7
+        email: koto@example.com
+        token: gto_xxxxxxxx
 ```
+
+秘密鍵と PAT の値そのものが入るので、ファイルは 0600、ディレクトリは 0700 で置く。
 
 `setup` が書く。GitHub App は事前に GitHub 側で作り、App ID と秘密鍵を渡す。
 
@@ -108,7 +113,7 @@ narikiri list                   # キャラクターと設定済みホスト
 
 GitHub App の installation access token は1時間で切れるので、
 `${XDG_CACHE_HOME:-~/.cache}/narikiri/<キャラクター>/<ホスト>/<owner>.json` に置く。
-`~/.claude/@characters` はマシン間で同期されるレポジトリの中なので、そこには置かない。
+`~/.config/narikiri` はマシン間で同期されるレポジトリの中なので、そこには置かない。
 
 ## ビルド
 

@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/outsider-science-lab/narikiri/internal/character"
+	"github.com/outsider-science-lab/narikiri/internal/config"
 	"github.com/outsider-science-lab/narikiri/internal/remote"
 	"github.com/outsider-science-lab/narikiri/internal/tokencache"
 )
@@ -13,14 +13,14 @@ import (
 // Plan は「この宛先ではこう振る舞う」という決定。ネットワークには触っていない。
 // トークンの発行は Env / Token を呼んだときに初めて行う。
 type Plan struct {
-	Character *character.Character
+	Character *config.Character
 	Target    remote.Target
-	Forge     *character.Forge // 宛先がフォージでない、または設定が無ければ nil
-	Identity  character.Identity
+	Forge     *config.Forge // 宛先がフォージでない、または設定が無ければ nil
+	Identity  config.Identity
 }
 
 // Kind は宛先の種類。フォージとして扱わない場合は空。
-func (p *Plan) Kind() character.Kind {
+func (p *Plan) Kind() config.Kind {
 	if p.Forge == nil {
 		return ""
 	}
@@ -30,9 +30,9 @@ func (p *Plan) Kind() character.Kind {
 // TokenEnv は、この宛先で立てる認証系の環境変数名。値は含まない。
 func (p *Plan) TokenEnv() []string {
 	switch p.Kind() {
-	case character.KindGitHubApp:
+	case config.KindGitHubApp:
 		return []string{"GH_TOKEN"}
-	case character.KindForgejo:
+	case config.KindForgejo:
 		return []string{"FGJ_TOKEN", "FGJ_HOST"}
 	}
 	return nil
@@ -44,7 +44,7 @@ func (p *Plan) TokenEnv() []string {
 // そのホストの設定を持っていない場合は、トークンを持たない Plan になる。
 // このとき名義だけは fallback_identity から設定するので、
 // 呼び出し側はどのリポジトリでも一様にラッパー経由でコマンドを実行できる。
-func Resolve(c *character.Character, t remote.Target) *Plan {
+func Resolve(c *config.Character, t remote.Target) *Plan {
 	p := &Plan{Character: c, Target: t}
 	if t.IsForge() {
 		p.Forge = c.Forges[t.Host]
@@ -61,9 +61,9 @@ func Resolve(c *character.Character, t remote.Target) *Plan {
 // 名義が混ざったことに誰も気づけないので、通してはいけない。
 func (p *Plan) Token(ctx context.Context, cache *tokencache.Cache) (string, error) {
 	switch p.Kind() {
-	case character.KindGitHubApp:
+	case config.KindGitHubApp:
 		return githubToken(ctx, p, cache)
-	case character.KindForgejo:
+	case config.KindForgejo:
 		return forgejoToken(p)
 	}
 	if p.Target.IsForge() {
@@ -78,9 +78,9 @@ func (p *Plan) Token(ctx context.Context, cache *tokencache.Cache) (string, erro
 // remote が HTTPS のときだけ使われる。
 func (p *Plan) credentialUser() string {
 	switch p.Kind() {
-	case character.KindGitHubApp:
+	case config.KindGitHubApp:
 		return "x-access-token"
-	case character.KindForgejo:
+	case config.KindForgejo:
 		return p.Forge.Login
 	}
 	return ""
@@ -108,9 +108,9 @@ func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache) (map[string]str
 	}
 
 	switch p.Kind() {
-	case character.KindGitHubApp:
+	case config.KindGitHubApp:
 		env["GH_TOKEN"] = token
-	case character.KindForgejo:
+	case config.KindForgejo:
 		env["FGJ_TOKEN"] = token
 		env["FGJ_HOST"] = p.Target.Host
 	}
