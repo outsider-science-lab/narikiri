@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/outsider-science-lab/as-character/internal/character"
-	"github.com/outsider-science-lab/as-character/internal/remote"
-	"github.com/outsider-science-lab/as-character/internal/tokencache"
+	"github.com/outsider-science-lab/narikiri/internal/character"
+	"github.com/outsider-science-lab/narikiri/internal/remote"
+	"github.com/outsider-science-lab/narikiri/internal/tokencache"
 )
 
 // newTestCharacter は Forgejo だけ設定済みのキャラクターを一時ディレクトリに作る。
@@ -152,7 +152,7 @@ func TestEnvNoForge(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, k := range []string{"GH_TOKEN", "FGJ_TOKEN", "AS_CHARACTER_TOKEN", "GIT_CONFIG_COUNT"} {
+	for _, k := range []string{"GH_TOKEN", "FGJ_TOKEN", "NARIKIRI_TOKEN", "GIT_CONFIG_COUNT"} {
 		if _, ok := env[k]; ok {
 			t.Errorf("フォージ無しの origin で %s を立ててはいけない", k)
 		}

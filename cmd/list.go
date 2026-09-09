@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/outsider-science-lab/as-character/internal/character"
+	"github.com/outsider-science-lab/narikiri/internal/character"
 )
 
 var listCmd = &cobra.Command{

@@ -9,15 +9,15 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/outsider-science-lab/as-character/internal/tokencache"
+	"github.com/outsider-science-lab/narikiri/internal/tokencache"
 )
 
 var runCmd = &cobra.Command{
 	Use:   "run <character> -- <command...>",
 	Short: "キャラクター名義でコマンドを実行する",
-	Example: `  as-character run sakurai-koto -- git commit -m "..."
-  as-character run sakurai-koto -- gh pr create
-  as-character run sakurai-koto -- fgj pr create`,
+	Example: `  narikiri run sakurai-koto -- git commit -m "..."
+  narikiri run sakurai-koto -- gh pr create
+  narikiri run sakurai-koto -- fgj pr create`,
 	Args: cobra.MinimumNArgs(2),
 	RunE: func(_ *cobra.Command, args []string) error {
 		plan, err := resolvePlan(args[0])
@@ -81,7 +81,7 @@ func checkHostMismatch(resolved string, argv []string) error {
 			return fmt.Errorf(
 				"コマンドが --hostname %s を指しているのに、ラッパーは %s と判定している。"+
 					"このまま実行すると %s のトークンを %s へ送ってしまう"+
-					"（as-character にも --host %s --repo <owner>/<repo> を渡す）",
+					"（narikiri にも --host %s --repo <owner>/<repo> を渡す）",
 				host, resolved, resolved, host, host)
 		}
 	}

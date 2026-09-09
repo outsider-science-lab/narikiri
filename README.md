@@ -1,12 +1,12 @@
-# as-character
+# narikiri
 
 キャラクター（GitHub App / Forgejo の bot アカウント）の認証とコミット名義を、
 そのコマンドのプロセス限定で設定して `git` / `gh` / `fgj` を実行するラッパー。
 
 ```bash
-as-character run sakurai-koto -- git commit -m "..."
-as-character run sakurai-koto -- gh pr create
-as-character run sakurai-koto -- fgj pr create
+narikiri run sakurai-koto -- git commit -m "..."
+narikiri run sakurai-koto -- gh pr create
+narikiri run sakurai-koto -- fgj pr create
 ```
 
 `.git/config` にもグローバル設定にも書き込まないので、同じリポジトリを人間や
@@ -63,21 +63,21 @@ forges:
 `setup` が書く。GitHub App は事前に GitHub 側で作り、App ID と秘密鍵を渡す。
 
 ```bash
-as-character setup sakurai-koto --host github.com --app-id 1234567 --private-key ~/koto.pem
-as-character setup sakurai-koto --host code.ledyba.org --email koto@example.com
+narikiri setup sakurai-koto --host github.com --app-id 1234567 --private-key ~/koto.pem
+narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
 ```
 
 Forgejo には GitHub App に相当する仕組みが無いので、bot は普通のユーザーアカウント + PAT になる。
 `setup` は admin API でアカウントを作り、sudo で bot 名義の token を発行する。
 
 アカウントの作成には `write:admin` スコープの token が要る。日常使いの `fgj` の token に
-それを持たせずに済むよう、`AS_CHARACTER_ADMIN_TOKEN` から読む（引数にすると `ps` と
+それを持たせずに済むよう、`NARIKIRI_ADMIN_TOKEN` から読む（引数にすると `ps` と
 シェル履歴に残るので環境変数で渡す）。設定されていなければ `fgj auth token` を使う。
 
 ```bash
-read -rs AS_CHARACTER_ADMIN_TOKEN && export AS_CHARACTER_ADMIN_TOKEN
-as-character setup sakurai-koto --host code.ledyba.org --email koto@example.com
-unset AS_CHARACTER_ADMIN_TOKEN
+read -rs NARIKIRI_ADMIN_TOKEN && export NARIKIRI_ADMIN_TOKEN
+narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
+unset NARIKIRI_ADMIN_TOKEN
 ```
 
 **Forgejo はコミットの作者リンクをメールアドレスで判定する。** `--email` に渡した
@@ -88,7 +88,7 @@ bot は対象リポジトリの collaborator でないと private リポジト�
 （`The target couldn't be found.` で落ちる）。`grant` で追加する。
 
 ```bash
-as-character grant sakurai-koto --repo outsider-science-lab/narikiri --host code.ledyba.org
+narikiri grant sakurai-koto --repo outsider-science-lab/narikiri --host code.ledyba.org
 ```
 
 GitHub では App のインストールがこれに相当するので `grant` は要らない。
@@ -96,10 +96,10 @@ GitHub では App のインストールがこれに相当するので `grant` �
 ## そのほかのコマンド
 
 ```bash
-as-character resolve sakurai-koto   # 宛先と名義の判定結果（トークンは発行しない）
-as-character token   sakurai-koto   # 認証トークンを出す（値が端末に残る）
-as-character grant   sakurai-koto --repo <owner>/<repo>   # Forgejo の collaborator に追加
-as-character list                   # キャラクターと設定済みホスト
+narikiri resolve sakurai-koto   # 宛先と名義の判定結果（トークンは発行しない）
+narikiri token   sakurai-koto   # 認証トークンを出す（値が端末に残る）
+narikiri grant   sakurai-koto --repo <owner>/<repo>   # Forgejo の collaborator に追加
+narikiri list                   # キャラクターと設定済みホスト
 ```
 
 宛先の確認は `resolve` を使う。`token` は値がスクロールバックに残る。
@@ -107,11 +107,11 @@ as-character list                   # キャラクターと設定済みホスト
 ## トークンキャッシュ
 
 GitHub App の installation access token は1時間で切れるので、
-`${XDG_CACHE_HOME:-~/.cache}/as-character/<キャラクター>/<ホスト>/<owner>.json` に置く。
+`${XDG_CACHE_HOME:-~/.cache}/narikiri/<キャラクター>/<ホスト>/<owner>.json` に置く。
 `~/.claude/@characters` はマシン間で同期されるレポジトリの中なので、そこには置かない。
 
 ## ビルド
 
 ```bash
-go build -o ~/.local/bin/as-character .
+go build -o ~/.local/bin/narikiri .
 ```

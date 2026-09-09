@@ -1,4 +1,4 @@
-module github.com/outsider-science-lab/as-character
+module github.com/outsider-science-lab/narikiri
 
 go 1.27.0
 

@@ -13,9 +13,9 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
-	"github.com/outsider-science-lab/as-character/internal/character"
-	"github.com/outsider-science-lab/as-character/internal/forge"
-	"github.com/outsider-science-lab/as-character/internal/tokencache"
+	"github.com/outsider-science-lab/narikiri/internal/character"
+	"github.com/outsider-science-lab/narikiri/internal/forge"
+	"github.com/outsider-science-lab/narikiri/internal/tokencache"
 )
 
 var (
@@ -37,8 +37,8 @@ App を新しい org に入れても設定を触らずに動く）。
 
 Forgejo では bot 用のユーザーアカウントを admin API で作り、その名義の
 personal access token を発行して保存する。`,
-	Example: `  as-character setup sakurai-koto --host github.com --app-id 1234567 --private-key ~/koto.pem
-  as-character setup sakurai-koto --host code.ledyba.org --email koto@example.com`,
+	Example: `  narikiri setup sakurai-koto --host github.com --app-id 1234567 --private-key ~/koto.pem
+  narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if flagHost == "" {
@@ -186,7 +186,7 @@ func setupForgejo(cmd *cobra.Command, c *character.Character) error {
 		return err
 	}
 	token, _, err := asBot.CreateAccessToken(login, forgejo.CreateAccessTokenOption{
-		Name: "as-character",
+		Name: "narikiri",
 		Scopes: []forgejo.AccessTokenScope{
 			forgejo.AccessTokenScopeRepositoryWrite,
 			forgejo.AccessTokenScopeIssueWrite,
@@ -226,7 +226,7 @@ func setupForgejo(cmd *cobra.Command, c *character.Character) error {
 // bot アカウントの作成には write:admin スコープが要るが、日常使いの fgj の token に
 // それを持たせたくない。コマンドライン引数にすると ps とシェル履歴に残るので、
 // 環境変数で受け取る。
-const adminTokenEnv = "AS_CHARACTER_ADMIN_TOKEN"
+const adminTokenEnv = "NARIKIRI_ADMIN_TOKEN"
 
 // humanToken は、setup を実行している人間自身の token を取る。
 // bot アカウントの作成には admin 権限が要るので、bot 自身の token では行えない。
