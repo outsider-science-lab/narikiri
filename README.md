@@ -84,11 +84,21 @@ unset AS_CHARACTER_ADMIN_TOKEN
 アドレスがそのまま `GIT_AUTHOR_EMAIL` になるので、bot アカウントに登録するアドレスと
 コミットのアドレスは必ず一致する。
 
+bot は対象リポジトリの collaborator でないと private リポジトリを読めず、PR も作れない
+（`The target couldn't be found.` で落ちる）。`grant` で追加する。
+
+```bash
+as-character grant sakurai-koto --repo outsider-science-lab/narikiri --host code.ledyba.org
+```
+
+GitHub では App のインストールがこれに相当するので `grant` は要らない。
+
 ## そのほかのコマンド
 
 ```bash
 as-character resolve sakurai-koto   # 宛先と名義の判定結果（トークンは発行しない）
 as-character token   sakurai-koto   # 認証トークンを出す（値が端末に残る）
+as-character grant   sakurai-koto --repo <owner>/<repo>   # Forgejo の collaborator に追加
 as-character list                   # キャラクターと設定済みホスト
 ```
 
