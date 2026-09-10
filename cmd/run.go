@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -42,13 +41,11 @@ var runCmd = &cobra.Command{
 			return err
 		}
 
-		// プロセスごと置き換える。ラッパーが親として残らないので、
-		// シグナルも終了コードもコマンド自身のものがそのまま伝わる。
 		environ := os.Environ()
 		for k, v := range env {
 			environ = append(environ, fmt.Sprintf("%s=%s", k, v))
 		}
-		return syscall.Exec(path, args[1:], environ)
+		return execCommand(path, args[1:], environ)
 	},
 }
 
