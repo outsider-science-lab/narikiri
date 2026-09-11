@@ -33,7 +33,7 @@ App を新しい org に入れても設定を触らずにそこで動く。
 
 ## 設定
 
-`${XDG_CONFIG_HOME:-~/.config}/narikiri/config.yaml`（`--config` で変えられる）:
+`${XDG_CONFIG_HOME:-~/.config}/narikiri/config.yaml`（`--config` で変えられる。Windows でも `%AppData%` ではなくこちらを見る）:
 
 ```yaml
 characters:
@@ -119,7 +119,8 @@ narikiri list                   # キャラクターと設定済みホスト
 ## トークンキャッシュ
 
 GitHub App の installation access token は1時間で切れるので、
-`${XDG_CACHE_HOME:-~/.cache}/narikiri/<キャラクター>/<ホスト>/<owner>.json` に置く。
+`${XDG_CACHE_HOME:-~/.cache}/narikiri/<キャラクター>/<ホスト>/<owner>.json` に置く
+（Windows でも `%LocalAppData%` ではなくこちらを見る）。
 `~/.config/narikiri` はマシン間で同期されるレポジトリの中なので、そこには置かない。
 
 ## ビルド
