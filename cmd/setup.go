@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	forgejo "codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3"
+	"github.com/google/go-github/v88/github"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
@@ -142,11 +144,15 @@ func setupGitHub(cmd *cobra.Command, c *config.Character) error {
 	f.ClientID = app.GetClientID()
 
 	// bot ユーザーの ID はコミット名義の noreply アドレスに要る。
-	bot, _, err := cl.Users.Get(ctx(), f.Slug+"[bot]")
+	anon, err := github.NewClient()
 	if err != nil {
-		return fmt.Errorf("bot ユーザー %s[bot] を引けない: %w", f.Slug, err)
+		return err
 	}
-	f.BotUserID = bot.GetID()
+	botID, err := fetchBotUserID(ctx(), anon, f.Slug)
+	if err != nil {
+		return err
+	}
+	f.BotUserID = botID
 
 	if c.FallbackIdentity.IsZero() {
 		c.FallbackIdentity = c.Identity(flagHost)
@@ -154,6 +160,20 @@ func setupGitHub(cmd *cobra.Command, c *config.Character) error {
 
 	fmt.Fprintf(cmd.OutOrStdout(), "GitHub App: %s[bot] (app_id=%d, bot_user_id=%d)\n", f.Slug, f.AppID, f.BotUserID)
 	return nil
+}
+
+// fetchBotUserID は GitHub App の bot ユーザー（<slug>[bot]）の ID を引く。
+//
+// GET /users/{username} は公開エンドポイントで、App の JWT はむしろ弾かれる
+// （401 Bad credentials）。JWT が使えるのは /app 系のエンドポイントだけで、
+// permission の乗る先が installation 単位のため App 自身の JWT には無い（#4）。
+// なので cl には未認証のクライアントを渡す。
+func fetchBotUserID(ctx context.Context, cl *github.Client, slug string) (int64, error) {
+	bot, _, err := cl.Users.Get(ctx, slug+"[bot]")
+	if err != nil {
+		return 0, fmt.Errorf("bot ユーザー %s[bot] を引けない: %w", slug, err)
+	}
+	return bot.GetID(), nil
 }
 
 func setupForgejo(cmd *cobra.Command, c *config.Character) error {
