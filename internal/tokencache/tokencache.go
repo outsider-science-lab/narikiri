@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/outsider-science-lab/narikiri/internal/atomicfile"
+	"github.com/outsider-science-lab/narikiri/internal/secretfile"
 	"github.com/outsider-science-lab/narikiri/internal/xdg"
 )
 
@@ -62,7 +62,7 @@ func (c *Cache) Get(character, host, key string) string {
 // （並行セッションが同じキャッシュを読むので、中途半端な内容を見せない）。
 func (c *Cache) Put(character, host, key, token string, expiresAt time.Time) error {
 	path := c.path(character, host, key)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := secretfile.MkdirAll(filepath.Dir(path)); err != nil {
 		return err
 	}
 
@@ -70,7 +70,7 @@ func (c *Cache) Put(character, host, key, token string, expiresAt time.Time) err
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(path, buf, 0o600)
+	return secretfile.Write(path, buf)
 }
 
 // Clear はキャッシュを消す（setup がトークンを取り直すときに使う）。

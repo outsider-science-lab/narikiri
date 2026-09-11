@@ -1,0 +1,99 @@
+package secretfile
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// Write が作ったファイルは、所有者以外から触れない。
+func TestCheckOK(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secret.txt")
+	if err := Write(path, []byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(path); err != nil {
+		t.Errorf("Write で作ったファイルの Check が失敗した: %v", err)
+	}
+}
+
+// 所有者以外から読める（Windows では Everyone に許可 ACE がある）ファイルは
+// Check が拾う。テスト自身が緩めを効かせられているかを、素の os.WriteFile で
+// 確認してから見る。
+func TestCheckDetectsLoosePermission(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(path, []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loosen(t, path)
+
+	if err := Check(path); err == nil {
+		t.Error("緩いファイルの Check が通ってしまった")
+	}
+}
+
+// Check が案内する icacls コマンドをそのまま実行すると、実際に直る（Windows 専用）。
+// /inheritance:r は継承された ACE しか消さず、/grant:r は列挙した trustee 自身の
+// 権限しか置き換えないので、icacls /grant で明示的に足された ACE は /remove:g が
+// 無いと残ってしまう（残ったままだと Check が通り続けてしまい、この回帰に気付けない）。
+func TestCheckFixCommandActuallyFixes(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("icacls コマンドの検証は Windows 専用")
+	}
+	path := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(path, []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loosen(t, path)
+
+	err := Check(path)
+	if err == nil {
+		t.Fatal("緩いファイルの Check が通ってしまった")
+	}
+	lines := strings.Split(strings.TrimRight(err.Error(), "\n"), "\n")
+	cmd := lines[len(lines)-1]
+
+	// cmd.exe /C に渡すと、Go の exec が引数中の `"` をリテラルとしてエスケープして
+	// しまい、icacls 側の引用符が壊れる。PowerShell の -Command はスクリプト文字列を
+	// そのまま渡せるので、案内文をそのまま実行できる。
+	if out, runErr := exec.Command("powershell", "-NoProfile", "-Command", cmd).CombinedOutput(); runErr != nil {
+		t.Fatalf("案内された icacls コマンドが失敗した: %v\ncmd: %s\n%s", runErr, cmd, out)
+	}
+	if err := Check(path); err != nil {
+		t.Errorf("案内どおり直したはずなのに Check がまだ失敗する: %v", err)
+	}
+}
+
+// MkdirAll が作ったディレクトリの中に置いたファイルも、継承 ACL で保護される。
+func TestMkdirAllThenWrite(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a", "b")
+	if err := MkdirAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "secret.txt")
+	if err := Write(path, []byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(path); err != nil {
+		t.Errorf("MkdirAll の下に Write したファイルの Check が失敗した: %v", err)
+	}
+}
+
+// loosen は path を、所有者以外からも読める状態にする（テスト専用）。
+func loosen(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		// S-1-1-0 は Everyone の well-known SID。
+		out, err := exec.Command("icacls", path, "/grant", "*S-1-1-0:(R)").CombinedOutput()
+		if err != nil {
+			t.Fatalf("icacls: %v\n%s", err, out)
+		}
+		return
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

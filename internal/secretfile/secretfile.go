@@ -1,0 +1,41 @@
+// Package secretfile は、秘密が入ったファイルとディレクトリを所有者だけが
+// 触れる形で作り、その状態を検査する。
+//
+// POSIX ではパーミッションビット（ファイル 0600 / ディレクトリ 0700）、
+// Windows では継承を切った DACL（所有者・SYSTEM・Administrators のみ許可）で
+// 同じことを行う。OS 差分は secretfile_unix.go / secretfile_windows.go に閉じる。
+package secretfile
+
+import (
+	"os"
+	"path/filepath"
+)
+
+// Write は一時ファイルへ書き、所有者だけがアクセスできる状態にしてから rename する。
+// 並行して読むプロセスからは、古い内容か新しい内容のどちらかだけが見える。
+// アクセス制限は作成と同時に立てるので、一瞬でも緩い状態にならない。
+func Write(path string, data []byte) error {
+	tmp, err := createTemp(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if tmp != nil {
+			os.Remove(tmp.Name())
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	name := tmp.Name()
+	tmp = nil
+	if err := os.Rename(name, path); err != nil {
+		os.Remove(name)
+		return err
+	}
+	return nil
+}

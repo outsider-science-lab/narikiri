@@ -11,7 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/outsider-science-lab/narikiri/internal/atomicfile"
+	"github.com/outsider-science-lab/narikiri/internal/secretfile"
 	"github.com/outsider-science-lab/narikiri/internal/xdg"
 )
 
@@ -93,11 +93,29 @@ func DefaultPath() (string, error) {
 	return filepath.Join(base, "narikiri", "config.yaml"), nil
 }
 
-// Load は設定ファイルを読む。
+// InsecureConfigError は、設定ファイルが所有者以外から触れる状態にあることを示す
+// （POSIX のパーミッション、Windows の DACL）。setup はこれを errors.As で拾い、
+// 止めずに警告だけ出して読み進める。
+type InsecureConfigError struct {
+	Err error
+}
+
+func (e *InsecureConfigError) Error() string { return e.Err.Error() }
+func (e *InsecureConfigError) Unwrap() error { return e.Err }
+
+// Load は設定ファイルを読む。読む前に、所有者以外から触れる状態でないか検査する
+// （トークンと秘密鍵が入っているため）。
 func Load(path string) (*Config, error) {
 	if path == "" {
 		return nil, errors.New("設定ファイルのパスが決まらない（--config で渡す）")
 	}
+	if err := secretfile.Check(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, &InsecureConfigError{Err: err}
+	}
+	return readConfig(path)
+}
+
+func readConfig(path string) (*Config, error) {
 	buf, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -116,11 +134,19 @@ func Load(path string) (*Config, error) {
 // LoadOrEmpty は設定ファイルを読み、まだ無ければ空の Config を返す（setup が使う）。
 //
 // 「無い」以外のエラーはそのまま返す。読めなかった設定を空と見なして書き戻すと、
-// このファイルにしか無いトークンと秘密鍵を消してしまう。
+// このファイルにしか無いトークンと秘密鍵を消してしまう。ただし権限・ACL の検査に
+// 落ちただけなら、警告を出して読み進める。ここで止めると、緩い設定を setup で
+// 直すことすらできなくなる。setup は最後に Save するので、書き戻しで保護が
+// 付き直る（自己修復）。
 func LoadOrEmpty(path string) (*Config, error) {
 	cfg, err := Load(path)
 	if err == nil {
 		return cfg, nil
+	}
+	var insecure *InsecureConfigError
+	if errors.As(err, &insecure) {
+		fmt.Fprintf(os.Stderr, "警告: %v\n", err)
+		return readConfig(path)
 	}
 	if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
 		return &Config{Characters: map[string]*Character{}}, nil
@@ -186,10 +212,10 @@ func (cfg *Config) Save(path string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := secretfile.MkdirAll(filepath.Dir(path)); err != nil {
 		return err
 	}
-	return atomicfile.Write(path, buf, 0o600)
+	return secretfile.Write(path, buf)
 }
 
 // NormalizePEM は秘密鍵を yaml.v3 が `|` のリテラルブロックで書き出す形に揃える。
