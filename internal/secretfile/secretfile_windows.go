@@ -59,7 +59,7 @@ func securityAttributes(sddl string) (*windows.SecurityAttributes, error) {
 }
 
 // createTemp は dir の下に、所有者・SYSTEM・Administrators だけがアクセスできる
-// 一時ファイルを作る。名前は os.CreateTemp と同様、衝突したら別名で撮り直す。
+// 一時ファイルを作る。名前は os.CreateTemp と同様、衝突したら別名で取り直す。
 func createTemp(dir string) (*os.File, error) {
 	owner, err := currentUserSID()
 	if err != nil {
@@ -112,6 +112,11 @@ func createProtectedDir(path string) error {
 		return err
 	}
 	if err := windows.CreateDirectory(p, sa); err != nil {
+		if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+			// 直前の os.Stat と CreateDirectory の間に別プロセス／goroutine が
+			// 先に作った。MkdirAll 冒頭の分岐と同じく「既にある要素には触れない」。
+			return nil
+		}
 		return &os.PathError{Op: "mkdir", Path: path, Err: err}
 	}
 	return nil
@@ -192,7 +197,12 @@ func describeSID(sid *windows.SID) string {
 // Check は path の所有者・DACL を検査し、所有者・SYSTEM・Administrators 以外が
 // 触れる状態なら直し方を添えてエラーにする。OpenSSH の秘密鍵検査に倣い、
 // 読み取りだけを許す ACE も通さない（config.yaml は秘密鍵と同格）。
-// inherit-only（`(IO)`）の ACE も除外しない（ディレクトリ検査で効かせるため）。
+// ファイルに inherit-only（`(IO)`）の ACE が載っているのは異常なので、これも
+// 除外しない。
+//
+// GetNamedSecurityInfo 自体が失敗した場合（非 NTFS ボリュームなど）は、
+// 「緩いと確認できた」わけではないので LooseError で包まず、生のエラーを返す
+// （呼び出し元はこれを Write で書き戻しても直る保証が無い扱いにする）。
 func Check(path string) error {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
@@ -208,7 +218,17 @@ func Check(path string) error {
 		return fmt.Errorf("%s の所有者を読めない: %w", path, err)
 	}
 	if !containsSID(allowed, owner) {
-		return insecureError(path, owner, nil, fmt.Sprintf("所有者が %s", describeSID(owner)))
+		// 所有者は DACL を書き換える権限（WRITE_DAC）を常に持つので、DACL だけ
+		// 締め直しても所有者はいつでも付け直せる。直すには所有者の変更が要るが、
+		// 非昇格ユーザーはそれもできない（icacls /setowner は 1307 で失敗する）。
+		// この設定はすでに他人の管理下にあった可能性があるので、パーミッションを
+		// 直す案内ではなく、秘密の失効を案内する。
+		return &LooseError{err: fmt.Errorf(
+			"%s の所有者が %s になっている（自分でも SYSTEM でも Administrators でもない）。"+
+				"パーミッションを直しても直らない。この設定はすでに他人の管理下にあった"+
+				"可能性があるので、PAT と GitHub App の秘密鍵を失効させ、"+
+				"`narikiri setup` で作り直す",
+			path, describeSID(owner))}
 	}
 
 	// 第2戻り値は「DACL が既定値か」（defaulted）で、「有るか」ではない。
@@ -218,7 +238,7 @@ func Check(path string) error {
 		return fmt.Errorf("%s の DACL を読めない: %w", path, err)
 	}
 	if dacl == nil {
-		return insecureError(path, owner, nil, "DACL が無い（誰でもアクセスできる）")
+		return &LooseError{err: insecureError(path, nil, "DACL が無い（誰でもアクセスできる）")}
 	}
 	// 見つかった許可対象外の trustee は途中で止めず全部集める。継承ではなく
 	// 明示的に付いた ACE（icacls /grant で後から足されたものなど）は
@@ -241,18 +261,26 @@ func Check(path string) error {
 		reasons = append(reasons, describeSID(sid))
 	}
 	if len(extra) > 0 {
-		return insecureError(path, owner, extra, fmt.Sprintf("%s に許可 ACE がある", strings.Join(reasons, ", ")))
+		return &LooseError{err: insecureError(path, extra, fmt.Sprintf("%s に許可 ACE がある", strings.Join(reasons, ", ")))}
 	}
 	return nil
 }
 
 // insecureError は Check の失敗を、直し方（icacls コマンド）を添えて返す。
 // コマンドはアカウント名ではなく SID リテラルで出す（%USERNAME% は pwsh では
-// 展開されず、グループ名はロケール依存のため）。extra は DACL に載っていた
-// 許可対象外の trustee（owner 不一致のときは nil）で、/remove:g で個別に外す。
+// 展開されず、グループ名はロケール依存のため）。/grant:r の対象は所有者ではなく
+// 現在のユーザー（self）にする。owner をそのまま使うと、所有者が
+// BUILTIN\Administrators や SYSTEM のとき（管理者昇格で作った場合など）は
+// 非昇格の現在のユーザーに ACE が1つも残らず、案内どおり直した瞬間に自分の
+// config を読めなくなる。正常系（owner == self）では self にしても結果は同じ。
+// extra は DACL に載っていた許可対象外の trustee で、/remove:g で個別に外す。
 // /inheritance:r は継承された ACE しか消さず、/grant:r は列挙した trustee 自身の
 // 権限しか置き換えないので、明示的に付いた ACE を消すには /remove:g が要る。
-func insecureError(path string, owner *windows.SID, extra []*windows.SID, reason string) error {
+func insecureError(path string, extra []*windows.SID, reason string) error {
+	self, err := currentUserSID()
+	if err != nil {
+		return fmt.Errorf("%s が所有者以外から触れる（%s）が、直し方を組めない: %w", path, reason, err)
+	}
 	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
 	if err != nil {
 		return fmt.Errorf("%s が所有者以外から触れる（%s）が、直し方を組めない: %w", path, reason, err)
@@ -266,6 +294,6 @@ func insecureError(path string, owner *windows.SID, extra []*windows.SID, reason
 	for _, sid := range extra {
 		fmt.Fprintf(&b, ` /remove:g "*%s"`, sid.String())
 	}
-	fmt.Fprintf(&b, ` /grant:r "*%s:(F)" "*%s:(F)" "*%s:(F)"`, system.String(), admins.String(), owner.String())
+	fmt.Fprintf(&b, ` /grant:r "*%s:(F)" "*%s:(F)" "*%s:(F)"`, system.String(), admins.String(), self.String())
 	return fmt.Errorf("%s が所有者以外から触れる（%s）。次で直す:\n%s", path, reason, b.String())
 }

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -79,6 +80,36 @@ func TestMkdirAllThenWrite(t *testing.T) {
 	}
 	if err := Check(path); err != nil {
 		t.Errorf("MkdirAll の下に Write したファイルの Check が失敗した: %v", err)
+	}
+}
+
+// MkdirAll は同じパスに対する並行呼び出しに耐える（os.MkdirAll と同じ冪等性）。
+// tokencache.Put が narikiri run の並行実行から同じキャッシュディレクトリへ
+// 到達しうるので、初回作成のタイミングが重なる。Windows では os.Stat と
+// windows.CreateDirectory の間にレースがあり、これを塞がずに退行させたことが
+// あった（8並行で7本が ERROR_ALREADY_EXISTS で失敗した）。
+func TestMkdirAllConcurrent(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a", "b")
+
+	const n = 8
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs[i] = MkdirAll(dir)
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("concurrent MkdirAll[%d] => %v", i, err)
+		}
+	}
+	if err := Check(dir); err != nil {
+		t.Errorf("並行に作られたディレクトリの Check が失敗した: %v", err)
 	}
 }
 

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,10 +50,16 @@ func TestSaveInLooseDirectory(t *testing.T) {
 		t.Errorf("Save した config.yaml の Check が失敗した: %v", err)
 	}
 
-	// 書き戻しでも緩まない（既に緩い状態で置かれていた設定を含む。git pull が
-	// 継承 ACL で作り直した config.yaml を setup が上書きする状況に相当）。
-	// os.Rename が明示 DACL を保ったまま上書きすることの確認でもある。
+	// 書き戻しでも緩まない（git pull が継承 ACL で作り直した config.yaml を setup が
+	// 上書きする状況に相当）。os.Rename が明示 DACL を保ったまま上書きすることの
+	// 確認でもある。os.Remove を挟むのは、既存ファイルへの os.WriteFile はセキュリ
+	// ティ記述子を作り直さず、直前に Save が立てた D:P が残ってしまうため
+	// （それでは looseDir の継承 ACL を引き継いだ「緩いファイル」を再現できない）。
+	os.Remove(path)
 	writeLoose(t, path)
+	if err := secretfile.Check(path); err == nil {
+		t.Fatal("前提が崩れている: git が作り直した想定の緩いファイルの Check が通ってしまった")
+	}
 	if err := newTestConfig().Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +98,47 @@ func TestLoadOrEmptyWarnsOnInsecureAndContinues(t *testing.T) {
 	}
 	if len(cfg.Characters) == 0 {
 		t.Error("空の Config が返った（検査エラーで中身を捨てている）")
+	}
+}
+
+// 緩い設定は Load が止める（run / resolve / token / list / grant が通る経路）。
+// setup（LoadOrEmpty）だけが読み進めることは TestLoadOrEmptyWarnsOnInsecureAndContinues
+// で確認済みなので、ここでは Load 単体が止まることを固定する。
+func TestLoadRejectsInsecure(t *testing.T) {
+	dir := looseDir(t)
+	path := filepath.Join(dir, "config.yaml")
+	writeLoose(t, path)
+
+	_, err := Load(path)
+	var insecure *InsecureConfigError
+	if !errors.As(err, &insecure) {
+		t.Fatalf("緩い設定で Load が止まらなかった: %v", err)
+	}
+}
+
+// 設定ファイルがまだ無いだけの場合を、緩いと誤検知してはいけない。Load は
+// errors.Is(err, os.ErrNotExist) に依存しており、これは Windows では
+// 「GetNamedSecurityInfo が返す ERROR_PATH_NOT_FOUND が os.ErrNotExist を満たす」
+// という、コードからは見えない不変条件に乗っている。崩れると初回の
+// narikiri setup が偽の警告つきで落ちる。
+func TestLoadMissingFileIsNotInsecure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.yaml")
+
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("無い設定ファイルの Load が成功してしまった")
+	}
+	var insecure *InsecureConfigError
+	if errors.As(err, &insecure) {
+		t.Fatalf("無いだけの設定ファイルが InsecureConfigError になった: %v", err)
+	}
+
+	cfg, err := LoadOrEmpty(path)
+	if err != nil {
+		t.Fatalf("設定ファイルがまだ無いときは空の Config を返す: %v", err)
+	}
+	if len(cfg.Characters) != 0 {
+		t.Errorf("空でない Config が返った: %v", cfg.Characters)
 	}
 }
 

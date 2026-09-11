@@ -105,12 +105,22 @@ func (e *InsecureConfigError) Unwrap() error { return e.Err }
 
 // Load は設定ファイルを読む。読む前に、所有者以外から触れる状態でないか検査する
 // （トークンと秘密鍵が入っているため）。
+//
+// 「無い」以外のエラーは、緩いと確認できた（secretfile.LooseError）場合だけ
+// InsecureConfigError にする。検査そのものができなかった場合（Windows で
+// GetNamedSecurityInfo が失敗する非 NTFS ボリュームなど）は、LoadOrEmpty が
+// 警告に降格させて読み進めてしまわないよう、素のエラーのまま返して止める
+// （書き戻しても直る保証が無いものを「緩いから直る」扱いにしない）。
 func Load(path string) (*Config, error) {
 	if path == "" {
 		return nil, errors.New("設定ファイルのパスが決まらない（--config で渡す）")
 	}
 	if err := secretfile.Check(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, &InsecureConfigError{Err: err}
+		var loose *secretfile.LooseError
+		if errors.As(err, &loose) {
+			return nil, &InsecureConfigError{Err: err}
+		}
+		return nil, fmt.Errorf("%s の権限を検査できない: %w", path, err)
 	}
 	return readConfig(path)
 }
