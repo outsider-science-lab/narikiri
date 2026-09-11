@@ -22,14 +22,18 @@ var (
 	setupAppID      int64
 	setupPrivateKey string
 	setupLogin      string
+	setupName       string
 	setupEmail      string
 	setupFullName   string
 )
 
 var setupCmd = &cobra.Command{
-	Use:   "setup <character> --host <host>",
-	Short: "キャラクターに1ホストぶんの名義を用意する",
+	Use:   "setup <character> [--host <host>]",
+	Short: "キャラクターの名義を用意する（--host 省略時はフォージ無しの名義）",
 	Long: `指定したホストで、そのキャラクターが名乗るための設定を作る。
+
+--host を省略すると、origin がフォージでないリポジトリで使う名義
+（fallback_identity）を --name と --email から直接設定する。
 
 github.com では、GitHub App の秘密鍵と app_id から slug と bot ユーザー ID を引いて
 config.yaml に書く。インストール先の選択はしない（実行時に owner から引くので、
@@ -37,13 +41,11 @@ App を新しい org に入れても設定を触らずに動く）。
 
 Forgejo では bot 用のユーザーアカウントを admin API で作り、その名義の
 personal access token を発行して保存する。`,
-	Example: `  narikiri setup sakurai-koto --host github.com --app-id 1234567 --private-key ~/koto.pem
+	Example: `  narikiri setup sakurai-koto --name "sakurai-koto[bot]" --email "123456789+sakurai-koto[bot]@users.noreply.github.com"
+  narikiri setup sakurai-koto --host github.com --app-id 1234567 --private-key ~/koto.pem
   narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if flagHost == "" {
-			return fmt.Errorf("--host が要る")
-		}
 		name := args[0]
 		cfg, err := config.LoadOrEmpty(configPath)
 		if err != nil {
@@ -59,9 +61,16 @@ personal access token を発行して保存する。`,
 		}
 		c.Name = name
 
-		if flagHost == "github.com" {
+		touchedForge := flagHost != ""
+		if touchedForge && setupName != "" {
+			return fmt.Errorf("--name は --host と一緒には使えない（フォージ上の名義は login / slug から決まる）")
+		}
+		switch {
+		case flagHost == "":
+			err = setupFallback(c, setupName, setupEmail)
+		case flagHost == "github.com":
 			err = setupGitHub(cmd, c)
-		} else {
+		default:
 			err = setupForgejo(cmd, c)
 		}
 		if err != nil {
@@ -71,17 +80,30 @@ personal access token を発行して保存する。`,
 		if err := cfg.Save(configPath); err != nil {
 			return err
 		}
-		// 名義が変わった以上、古い宛先で取ったトークンは信用しない。
-		cache, err := tokencache.New()
-		if err != nil {
-			return err
-		}
-		if err := cache.Clear(name); err != nil {
-			return err
+		if touchedForge {
+			// fallback_identity だけの変更は forge のトークンに影響しないので、
+			// forge を触ったときだけ古いトークンを捨てる。
+			cache, err := tokencache.New()
+			if err != nil {
+				return err
+			}
+			if err := cache.Clear(name); err != nil {
+				return err
+			}
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "%s を書いたでケロ🐸\n", configPath)
 		return nil
 	},
+}
+
+// setupFallback は fallback_identity（origin がフォージでないリポジトリで使う名義）を設定する。
+// ネットワークには触らない。
+func setupFallback(c *config.Character, name, email string) error {
+	if name == "" || email == "" {
+		return fmt.Errorf("--host を渡さないときは --name と --email が要る（フォージを使わないキャラクターの名義）")
+	}
+	c.FallbackIdentity = config.Identity{Name: name, Email: email}
+	return nil
 }
 
 func setupGitHub(cmd *cobra.Command, c *config.Character) error {
@@ -274,7 +296,8 @@ func init() {
 	setupCmd.Flags().Int64Var(&setupAppID, "app-id", 0, "GitHub App の App ID")
 	setupCmd.Flags().StringVar(&setupPrivateKey, "private-key", "", "GitHub App の秘密鍵（.pem）。中身を設定ファイルに取り込む")
 	setupCmd.Flags().StringVar(&setupLogin, "login", "", "Forgejo の bot アカウント名（既定: キャラクター名）")
-	setupCmd.Flags().StringVar(&setupEmail, "email", "", "Forgejo の bot アカウントのメールアドレス")
+	setupCmd.Flags().StringVar(&setupName, "name", "", "コミットの author 名（--host 省略時の fallback_identity 用）")
+	setupCmd.Flags().StringVar(&setupEmail, "email", "", "コミットの author メールアドレス（--host 省略時は fallback_identity 用、Forgejo では bot アカウントの登録アドレス）")
 	setupCmd.Flags().StringVar(&setupFullName, "full-name", "", "Forgejo の bot アカウントの表示名（既定: login）")
 	rootCmd.AddCommand(setupCmd)
 }

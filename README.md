@@ -65,7 +65,14 @@ characters:
 
 秘密鍵と PAT の値そのものが入るので、ファイルは 0600、ディレクトリは 0700 で置く。
 
-`setup` が書く。GitHub App は事前に GitHub 側で作り、App ID と秘密鍵を渡す。
+`setup` が書く。`--host` を省略すると、フォージには触らず `fallback_identity` だけを
+`--name`/`--email` から直接設定する（フォージを使わない、ローカル専用のキャラクター向け）。
+
+```bash
+narikiri setup sakurai-koto --name "sakurai-koto[bot]" --email "123456789+sakurai-koto[bot]@users.noreply.github.com"
+```
+
+GitHub App は事前に GitHub 側で作り、App ID と秘密鍵を渡す。
 
 ```bash
 narikiri setup sakurai-koto --host github.com --app-id 1234567 --private-key ~/koto.pem
