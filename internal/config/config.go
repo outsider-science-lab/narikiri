@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/outsider-science-lab/narikiri/internal/atomicfile"
+	"github.com/outsider-science-lab/narikiri/internal/xdg"
 )
 
 // Kind はフォージの種類。
@@ -85,7 +86,7 @@ func (c *Character) Identity(host string) Identity {
 
 // DefaultPath は設定ファイルの既定の置き場。$XDG_CONFIG_HOME か ~/.config の下。
 func DefaultPath() (string, error) {
-	base, err := os.UserConfigDir()
+	base, err := xdg.ConfigHome()
 	if err != nil {
 		return "", err
 	}

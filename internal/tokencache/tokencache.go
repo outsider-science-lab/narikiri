@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/outsider-science-lab/narikiri/internal/atomicfile"
+	"github.com/outsider-science-lab/narikiri/internal/xdg"
 )
 
 // margin は「まだ使える」と見なす残り時間の下限。
@@ -30,7 +31,7 @@ type Cache struct {
 
 // New はキャッシュの置き場を決める。$XDG_CACHE_HOME か ~/.cache の下。
 func New() (*Cache, error) {
-	base, err := os.UserCacheDir()
+	base, err := xdg.CacheHome()
 	if err != nil {
 		return nil, err
 	}
