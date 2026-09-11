@@ -160,7 +160,7 @@ func (cfg *Config) source() string {
 
 func (c *Character) validate() error {
 	if c.FallbackIdentity.IsZero() {
-		return errors.New("fallback_identity が空（フォージでない origin で使う名義を書く）")
+		return fmt.Errorf("fallback_identity が空（`narikiri setup %s --name <name> --email <email>` で書く）", c.Name)
 	}
 	for host, f := range c.Forges {
 		switch f.Kind {
