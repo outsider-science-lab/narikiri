@@ -1,7 +1,11 @@
 package cmd
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/google/go-github/v88/github"
 
 	"github.com/outsider-science-lab/narikiri/internal/config"
 )
@@ -42,5 +46,39 @@ func TestSetupFallback(t *testing.T) {
 				t.Error("setupFallback が既存の Forges を消した")
 			}
 		})
+	}
+}
+
+// GET /users/{username} は公開エンドポイントで、App の JWT を付けるとむしろ 401 になる（#4）。
+// fetchBotUserID が Authorization ヘッダーを付けずに叩くことを固定化する。
+func TestFetchBotUserID(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+			return
+		}
+		if r.URL.Path != "/users/koto[bot]" {
+			t.Errorf("unexpected path = %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":304281404,"login":"koto[bot]","type":"Bot"}`))
+	}))
+	defer server.Close()
+
+	base := server.URL + "/"
+	cl, err := github.NewClient(github.WithURLs(&base, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	id, err := fetchBotUserID(ctx(), cl, "koto")
+	if err != nil {
+		t.Fatalf("fetchBotUserID() error = %v", err)
+	}
+	if id != 304281404 {
+		t.Errorf("fetchBotUserID() = %d, want 304281404", id)
 	}
 }
