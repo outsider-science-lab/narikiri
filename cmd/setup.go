@@ -342,6 +342,13 @@ func humanPassword() (string, error) {
 
 // loadFgjHost は fgj の設定ファイル（~/.config/fgj/config.yaml）から、
 // 指定したホストの user / token フィールドを読む。ホストが無ければ空文字を返す。
+//
+// このファイルの hosts.<host>.user / .token は fgj 自身の README が公式に説明している
+// フォーマットで（https://codeberg.org/romaintb/fgj#configuration）、fgj の内部実装
+// ではない。fgj には特定ホスト1件分のユーザー名だけを機械可読な形で返すコマンドが無く
+// （`fgj auth status` は全ホストをテキストで一覧するのみで --hostname も効かない）、
+// token 相当のものは `fgj auth token --hostname` にあるので、user だけこのファイルから
+// 直接読む非対称な形になっている。
 func loadFgjHost(host string) (user, token string, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
