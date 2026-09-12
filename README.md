@@ -96,7 +96,8 @@ Forgejo には GitHub App に相当する仕組みが無いので、bot は普�
 
 アカウントの作成には `write:admin` スコープの token が要る。日常使いの `fgj` の token に
 それを持たせずに済むよう、`NARIKIRI_ADMIN_TOKEN` から読む（引数にすると `ps` と
-シェル履歴に残るので環境変数で渡す）。設定されていなければ `fgj auth token` を使う。
+シェル履歴に残るので環境変数で渡す）。設定されていなければ `fgj auth login` 済みの
+`~/.config/fgj/config.yaml` から読む。
 
 ```bash
 read -rs NARIKIRI_ADMIN_TOKEN && export NARIKIRI_ADMIN_TOKEN
