@@ -42,7 +42,8 @@ config.yaml に書く。インストール先の選択はしない（実行時�
 App を新しい org に入れても設定を触らずに動く）。
 
 Forgejo では bot 用のユーザーアカウントを admin API で作り、その名義の
-personal access token を発行して保存する。`,
+personal access token を発行して保存する。トークン発行には admin の実パスワード
+（NARIKIRI_ADMIN_PASSWORD）が要る。`,
 	Example: `  narikiri setup sakurai-koto --name "sakurai-koto[bot]" --email "123456789+sakurai-koto[bot]@users.noreply.github.com"
   narikiri setup sakurai-koto --host github.com --app-id 1234567 --private-key ~/koto.pem
   narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com`,
@@ -225,7 +226,17 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 	}
 
 	// admin が sudo で bot 名義の token を発行する。
-	asBot, err := forgejo.NewClient(base, forgejo.SetToken(adminToken), forgejo.SetSudo(login))
+	// トークン発行 API は実パスワードでの Basic 認証しか受け付けない（上のコメント参照）ので、
+	// token 認証ではなく Basic 認証 + sudo にする。
+	adminLogin, err := humanLogin(flagHost)
+	if err != nil {
+		return err
+	}
+	adminPassword, err := humanPassword()
+	if err != nil {
+		return err
+	}
+	asBot, err := forgejo.NewClient(base, forgejo.SetBasicAuth(adminLogin, adminPassword), forgejo.SetSudo(login))
 	if err != nil {
 		return err
 	}
@@ -281,26 +292,76 @@ func humanToken(host string) (string, error) {
 		}
 	}
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	buf, err := os.ReadFile(filepath.Join(home, ".config", "fgj", "config.yaml"))
+	_, token, err := loadFgjHost(host)
 	if err != nil {
 		return "", fmt.Errorf("%s の token が要る（`fgj auth login --hostname %s`）: %w", host, host, err)
 	}
+	if token != "" {
+		return token, nil
+	}
+	return "", fmt.Errorf("%s の token が fgj の設定に無い（`fgj auth login --hostname %s`、または %s に write:admin スコープの token を入れる）", host, host, adminTokenEnv)
+}
+
+// adminPasswordEnv は、bot 名義のトークン発行専用に admin の実パスワードを渡す環境変数。
+//
+// Forgejo は v11.0.4 (forgejo/forgejo#9070) で POST /users/{name}/tokens の認証を強化し、
+// 実パスワードでの Basic 認証以外（既存の個人アクセストークンなど）を拒否するようになった。
+// write:admin スコープの token をどれだけ強くしてもこの呼び出しだけは通らないため、
+// ここだけ admin の実パスワードが要る。
+const adminPasswordEnv = "NARIKIRI_ADMIN_PASSWORD"
+
+// adminLoginEnv は、上の実パスワードと対にする admin のログイン名を渡す環境変数。
+// 省略時は fgj の設定ファイルの user フィールドを使う。
+const adminLoginEnv = "NARIKIRI_ADMIN_LOGIN"
+
+// humanLogin は、bot 名義の token を Basic 認証で発行するために要る、
+// setup を実行している人間自身のログイン名を取る。
+func humanLogin(host string) (string, error) {
+	if login := strings.TrimSpace(os.Getenv(adminLoginEnv)); login != "" {
+		return login, nil
+	}
+
+	user, _, err := loadFgjHost(host)
+	if err != nil {
+		return "", fmt.Errorf("%s の admin ログイン名が要る（%s、または `fgj auth login --hostname %s`）: %w", host, adminLoginEnv, host, err)
+	}
+	if user != "" {
+		return user, nil
+	}
+	return "", fmt.Errorf("%s の admin ログイン名が fgj の設定に無い（%s、または `fgj auth login --hostname %s`）", host, adminLoginEnv, host)
+}
+
+// humanPassword は、bot 名義の token を発行する Basic 認証に要る admin の実パスワードを取る。
+// 保存はせず、この呼び出しの間だけ使う。
+func humanPassword() (string, error) {
+	if password := os.Getenv(adminPasswordEnv); password != "" {
+		return password, nil
+	}
+	return "", fmt.Errorf("token 発行には admin の実パスワードが要る（%s）", adminPasswordEnv)
+}
+
+// loadFgjHost は fgj の設定ファイル（~/.config/fgj/config.yaml）から、
+// 指定したホストの user / token フィールドを読む。ホストが無ければ空文字を返す。
+func loadFgjHost(host string) (user, token string, err error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", "", err
+	}
+	buf, err := os.ReadFile(filepath.Join(home, ".config", "fgj", "config.yaml"))
+	if err != nil {
+		return "", "", err
+	}
 	var cfg struct {
 		Hosts map[string]struct {
+			User  string `yaml:"user"`
 			Token string `yaml:"token"`
 		} `yaml:"hosts"`
 	}
 	if err := yaml.Unmarshal(buf, &cfg); err != nil {
-		return "", err
+		return "", "", err
 	}
-	if h, ok := cfg.Hosts[host]; ok && h.Token != "" {
-		return h.Token, nil
-	}
-	return "", fmt.Errorf("%s の token が fgj の設定に無い（`fgj auth login --hostname %s`、または %s に write:admin スコープの token を入れる）", host, host, adminTokenEnv)
+	h := cfg.Hosts[host]
+	return h.User, h.Token, nil
 }
 
 func randomPassword() (string, error) {

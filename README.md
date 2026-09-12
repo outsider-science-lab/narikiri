@@ -104,6 +104,16 @@ narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
 unset NARIKIRI_ADMIN_TOKEN
 ```
 
+bot 名義の token 発行だけは admin の token では通らず、実パスワードでの Basic 認証が要る
+（Forgejo v11.0.4 でのトークン発行 API の仕様変更、forgejo/forgejo#9070）。`NARIKIRI_ADMIN_LOGIN`
+（省略時は `~/.config/fgj/config.yaml` の `user`）と `NARIKIRI_ADMIN_PASSWORD` から読む。
+
+```bash
+read -rs NARIKIRI_ADMIN_PASSWORD && export NARIKIRI_ADMIN_PASSWORD
+narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
+unset NARIKIRI_ADMIN_PASSWORD
+```
+
 **Forgejo はコミットの作者リンクをメールアドレスで判定する。** `--email` に渡した
 アドレスがそのまま `GIT_AUTHOR_EMAIL` になるので、bot アカウントに登録するアドレスと
 コミットのアドレスは必ず一致する。
