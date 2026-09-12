@@ -101,22 +101,24 @@ Forgejo には GitHub App に相当する仕組みが無いので、bot は普�
 
 #### アカウント作成
 
-アカウントの作成には `write:admin` スコープの token が要る。日常使いの `fgj` の token にそれを持たせずに済むよう、`NARIKIRI_ADMIN_TOKEN` から読む。
-設定されていなければ `fgj auth login` 済みの `~/.config/fgj/config.yaml` から読む。
+`setup` は Forgejo に対して毎回2つの操作をする。それぞれ要る認証情報が違う。
 
-さらに、bot 名義の token 発行だけは admin の token では通らず、実パスワードでの Basic 認証が要る。ログイン名は `NARIKIRI_ADMIN_LOGIN`（省略時は `~/.config/fgj/config.yaml` の `user`）から読む。パスワードは `NARIKIRI_ADMIN_PASSWORD` があればそれを使い、無ければ対話的な端末でその場でエコー無しに入力を求める。
+- **bot アカウントの作成**（まだ無いときだけ）には `write:admin` スコープの token が要る。
+  日常使いの `fgj` の token にそれを持たせずに済むよう、`NARIKIRI_ADMIN_TOKEN` から読む。
+  設定されていなければ `fgj auth login` 済みの `~/.config/fgj/config.yaml` から読む
+  （アカウントが既にあり、この token に write:admin が無くても、そちらで足りることが多い）。
+- **bot 名義の token 発行**は毎回行われ、admin の token では通らず実パスワードでの Basic 認証
+  が要る。ログイン名は `NARIKIRI_ADMIN_LOGIN`（省略時は `~/.config/fgj/config.yaml` の
+  `user`）から読む。パスワードは `NARIKIRI_ADMIN_PASSWORD` があればそれを使い、無ければ
+  対話的な端末でその場でエコー無しに入力を求める。
 
 ```bash
+# アカウント作成に要る（既にあれば無くても動くことがある）
 read -rs NARIKIRI_ADMIN_TOKEN && export NARIKIRI_ADMIN_TOKEN
-narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
-unset NARIKIRI_ADMIN_TOKEN
-```
-
-非対話的に実行するときは、パスワードも環境変数で渡す。
-
-```bash
+# token の発行に毎回要る
 read -rs NARIKIRI_ADMIN_PASSWORD && export NARIKIRI_ADMIN_PASSWORD
 narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
+unset NARIKIRI_ADMIN_TOKEN
 unset NARIKIRI_ADMIN_PASSWORD
 ```
 
