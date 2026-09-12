@@ -254,6 +254,9 @@ func Check(path string) error {
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
 			return fmt.Errorf("%s の ACE を読めない: %w", path, err)
 		}
+		// TODO(#18): ACCESS_ALLOWED_ACE_TYPE 以外はまとめて読み飛ばしている。
+		// deny 系は無視してよいが、callback/object 系など許可し得る型も一緒に
+		// 飛ばしてしまうので、そこに許可が書かれていると検査をすり抜ける。
 		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
 			continue
 		}
