@@ -3,6 +3,8 @@ package cmd
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/go-github/v88/github"
@@ -80,5 +82,85 @@ func TestFetchBotUserID(t *testing.T) {
 	}
 	if id != 304281404 {
 		t.Errorf("fetchBotUserID() = %d, want 304281404", id)
+	}
+}
+
+// writeFgjConfig は $HOME/.config/fgj/config.yaml をテスト用の一時ディレクトリに書き、
+// loadFgjHost がそれを読むように HOME を差し替える。
+func writeFgjConfig(t *testing.T, content string) {
+	t.Helper()
+	home := t.TempDir()
+	dir := filepath.Join(home, ".config", "fgj")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+}
+
+// loadFgjHost は fgj の設定ファイルから user / token / api_protocol を読む。
+// api_protocol が無いホストでは空文字を返す（apiScheme 側で https にフォールバックする）。
+func TestLoadFgjHost(t *testing.T) {
+	writeFgjConfig(t, `
+hosts:
+  code.ledyba.org:
+    user: koto
+    token: tok-koto
+    api_protocol: http
+  github.com:
+    user: nagi
+    token: tok-nagi
+`)
+
+	user, token, protocol, err := loadFgjHost("code.ledyba.org")
+	if err != nil {
+		t.Fatalf("loadFgjHost() error = %v", err)
+	}
+	if user != "koto" || token != "tok-koto" || protocol != "http" {
+		t.Errorf("loadFgjHost() = (%q, %q, %q), want (koto, tok-koto, http)", user, token, protocol)
+	}
+
+	user, token, protocol, err = loadFgjHost("github.com")
+	if err != nil {
+		t.Fatalf("loadFgjHost() error = %v", err)
+	}
+	if user != "nagi" || token != "tok-nagi" || protocol != "" {
+		t.Errorf("loadFgjHost() = (%q, %q, %q), want (nagi, tok-nagi, \"\")", user, token, protocol)
+	}
+}
+
+// apiScheme は api_protocol が設定されたホストではそれを使い、
+// 未設定のホストや config が読めないときは forgejo-sdk 従来どおり https にフォールバックする。
+func TestAPIScheme(t *testing.T) {
+	writeFgjConfig(t, `
+hosts:
+  code.ledyba.org:
+    user: koto
+    token: tok-koto
+    api_protocol: http
+  github.com:
+    user: nagi
+    token: tok-nagi
+`)
+
+	if got := apiScheme("code.ledyba.org"); got != "http" {
+		t.Errorf("apiScheme(code.ledyba.org) = %q, want http", got)
+	}
+	if got := apiScheme("github.com"); got != "https" {
+		t.Errorf("apiScheme(github.com) = %q, want https", got)
+	}
+	if got := apiScheme("no-such-host.example"); got != "https" {
+		t.Errorf("apiScheme(no-such-host.example) = %q, want https", got)
+	}
+}
+
+// config.yaml 自体が無いとき（fgj 未設定）も apiScheme は https にフォールバックする。
+func TestAPISchemeWithoutConfig(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	if got := apiScheme("code.ledyba.org"); got != "https" {
+		t.Errorf("apiScheme(code.ledyba.org) = %q, want https", got)
 	}
 }

@@ -190,7 +190,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 	if err != nil {
 		return err
 	}
-	base := "https://" + flagHost
+	base := apiScheme(flagHost) + "://" + flagHost
 	admin, err := forgejo.NewClient(base, forgejo.SetToken(adminToken))
 	if err != nil {
 		return err
@@ -285,7 +285,7 @@ func humanToken(host string) (string, error) {
 		return token, nil
 	}
 
-	_, token, err := loadFgjHost(host)
+	_, token, _, err := loadFgjHost(host)
 	if err != nil {
 		return "", fmt.Errorf("%s の token が要る（`fgj auth login --hostname %s`）: %w", host, host, err)
 	}
@@ -314,7 +314,7 @@ func humanLogin(host string) (string, error) {
 		return login, nil
 	}
 
-	user, _, err := loadFgjHost(host)
+	user, _, _, err := loadFgjHost(host)
 	if err != nil {
 		return "", fmt.Errorf("%s の admin ログイン名が要る（%s、または `fgj auth login --hostname %s`）: %w", host, adminLoginEnv, host, err)
 	}
@@ -352,30 +352,41 @@ func promptPassword() (string, error) {
 }
 
 // loadFgjHost は fgj の設定ファイル（~/.config/fgj/config.yaml）から、
-// 指定したホストの user / token フィールドを読む。ホストが無ければ空文字を返す。
+// 指定したホストの user / token / api_protocol フィールドを読む。ホストが無ければ空文字を返す。
 //
-// hosts.<host>.user / .token は fgj 自身の README が公式に説明しているフォーマット
-// （https://codeberg.org/romaintb/fgj#configuration）。
-func loadFgjHost(host string) (user, token string, err error) {
+// hosts.<host>.user / .token / .api_protocol は fgj 自身の README が公式に説明している
+// フォーマット（https://codeberg.org/romaintb/fgj#configuration）。
+func loadFgjHost(host string) (user, token, protocol string, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	buf, err := os.ReadFile(filepath.Join(home, ".config", "fgj", "config.yaml"))
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	var cfg struct {
 		Hosts map[string]struct {
-			User  string `yaml:"user"`
-			Token string `yaml:"token"`
+			User        string `yaml:"user"`
+			Token       string `yaml:"token"`
+			APIProtocol string `yaml:"api_protocol"`
 		} `yaml:"hosts"`
 	}
 	if err := yaml.Unmarshal(buf, &cfg); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	h := cfg.Hosts[host]
-	return h.User, h.Token, nil
+	return h.User, h.Token, h.APIProtocol, nil
+}
+
+// apiScheme は fgj の config.yaml に保存された api_protocol からホストの scheme を決める。
+// 未設定・config 未読み込みなら forgejo-sdk 従来どおり https にフォールバックする。
+func apiScheme(host string) string {
+	_, _, protocol, err := loadFgjHost(host)
+	if err != nil || protocol == "" {
+		return "https"
+	}
+	return protocol
 }
 
 func randomPassword() (string, error) {
