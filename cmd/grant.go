@@ -1,9 +1,13 @@
 package cmd
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"strings"
 
-	forgejo "codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3"
 	"github.com/spf13/cobra"
 
 	"github.com/outsider-science-lab/narikiri/internal/config"
@@ -31,25 +35,53 @@ GitHub では App のインストールがこれに相当するので、この�
 			return fmt.Errorf("--repo <owner>/<repo> が要る")
 		}
 
-		token, err := humanToken(plan.Target.Host)
-		if err != nil {
+		if err := addCollaborator(plan.Target.Host, plan.Target.Owner, plan.Target.Repo, plan.Forge.Login); err != nil {
 			return err
-		}
-		cl, err := forgejo.NewClient("https://"+plan.Target.Host, forgejo.SetToken(token))
-		if err != nil {
-			return err
-		}
-
-		perm := forgejo.AccessModeWrite
-		if _, err := cl.AddCollaborator(plan.Target.Owner, plan.Target.Repo, plan.Forge.Login,
-			forgejo.AddCollaboratorOption{Permission: &perm}); err != nil {
-			return fmt.Errorf("collaborator に追加できない: %w", err)
 		}
 
 		fmt.Fprintf(cmd.OutOrStdout(), "%s を %s/%s の collaborator (write) にしたでケロ🐸\n",
 			plan.Forge.Login, plan.Target.Owner, plan.Target.Repo)
 		return nil
 	},
+}
+
+// addCollaborator は fgj CLI に処理を委譲して collaborator を追加する。
+//
+// forgejo-sdk で直接 API を叩くと、クライアントに渡す base URL の scheme をこちらで
+// 決め打つ必要がある（以前は https 固定で、http でしか提供されないホストが使えなかった。
+// #20）。fgj は ~/.config/fgj/config.yaml のホストごとの api_protocol を自分で解決する
+// ので、scheme の決め打ちが要らなくなる。
+//
+// AddCollaborator は forgejo 側で冪等（既にいる collaborator に対して呼んでも 204 で
+// 成功する）。
+func addCollaborator(host, owner, repo, login string) error {
+	c := grantCommand(host, owner, repo, login)
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	if err := c.Run(); err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return fmt.Errorf("collaborator に追加できない: %w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return fmt.Errorf("collaborator に追加できない: %w", err)
+	}
+	return nil
+}
+
+// grantCommand は fgj api の呼び出しを組み立てる。
+//
+// NARIKIRI_ADMIN_TOKEN が明示的に設定されているときだけ、その値を FGJ_TOKEN として
+// 渡して上書きする。設定されていなければ Env を触らず、fgj 自身が保存済みの token を
+// 使うのに任せる（token を得るためだけに fgj auth token を叩いて渡し直す、という
+// 無駄な往復をしない）。
+func grantCommand(host, owner, repo, login string) *exec.Cmd {
+	c := exec.Command("fgj", "api",
+		fmt.Sprintf("repos/%s/%s/collaborators/%s", owner, repo, login),
+		"-X", "PUT", "-f", "permission=write", "--hostname", host)
+	if token := strings.TrimSpace(os.Getenv(adminTokenEnv)); token != "" {
+		c.Env = append(os.Environ(), "FGJ_TOKEN="+token)
+	}
+	return c
 }
 
 func init() {
