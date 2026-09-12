@@ -71,17 +71,35 @@ func addCollaborator(host, owner, repo, login string) error {
 // grantCommand は fgj api の呼び出しを組み立てる。
 //
 // NARIKIRI_ADMIN_TOKEN が明示的に設定されているときだけ、その値を FGJ_TOKEN として
-// 渡して上書きする。設定されていなければ Env を触らず、fgj 自身が保存済みの token を
-// 使うのに任せる（token を得るためだけに fgj auth token を叩いて渡し直す、という
-// 無駄な往復をしない）。
+// 渡して上書きする。設定されていなければ fgj 自身が保存済みの token を使うのに任せる
+// （token を得るためだけに fgj auth token を叩いて渡し直す、という無駄な往復をしない）。
 func grantCommand(host, owner, repo, login string) *exec.Cmd {
 	c := exec.Command("fgj", "api",
 		fmt.Sprintf("repos/%s/%s/collaborators/%s", owner, repo, login),
 		"-X", "PUT", "-f", "permission=write", "--hostname", host)
-	if token := strings.TrimSpace(os.Getenv(adminTokenEnv)); token != "" {
-		c.Env = append(os.Environ(), "FGJ_TOKEN="+token)
-	}
+	c.Env = grantEnv(os.Environ(), strings.TrimSpace(os.Getenv(adminTokenEnv)))
 	return c
+}
+
+// grantEnv は fgj api に渡す環境を組み立てる。
+//
+// 呼び出し元のプロセスに（narikiri grant とは無関係な理由で）FGJ_TOKEN が既に
+// セットされていると、fgj は config.yaml に保存された token よりそれを優先してしまい、
+// 「NARIKIRI_ADMIN_TOKEN が無ければ fgj 自身の保存済み token に解決を任せる」という
+// 意図が呼び出し元の環境次第で崩れる。既存の FGJ_TOKEN は必ず取り除いた上で、
+// adminToken が空でなければ FGJ_TOKEN として積み直す。
+func grantEnv(environ []string, adminToken string) []string {
+	out := make([]string, 0, len(environ)+1)
+	for _, e := range environ {
+		if strings.HasPrefix(e, "FGJ_TOKEN=") {
+			continue
+		}
+		out = append(out, e)
+	}
+	if adminToken != "" {
+		out = append(out, "FGJ_TOKEN="+adminToken)
+	}
+	return out
 }
 
 func init() {
