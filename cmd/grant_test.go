@@ -46,6 +46,18 @@ func TestGrantCommand(t *testing.T) {
 			t.Errorf("Env = %v, want 呼び出し元の FGJ_TOKEN を含まない（fgj 自身の token に解決を任せる）", c.Env)
 		}
 	})
+
+	t.Run("両方セットされていれば NARIKIRI_ADMIN_TOKEN が勝つ", func(t *testing.T) {
+		t.Setenv(adminTokenEnv, "admin-token")
+		t.Setenv("FGJ_TOKEN", "leaked-from-caller")
+		c := grantCommand("code.ledyba.org", "outsider-science-lab", "narikiri", "koto")
+		if !slices.Contains(c.Env, "FGJ_TOKEN=admin-token") {
+			t.Errorf("Env = %v, want に FGJ_TOKEN=admin-token を含む", c.Env)
+		}
+		if slices.Contains(c.Env, "FGJ_TOKEN=leaked-from-caller") {
+			t.Errorf("Env = %v, want 呼び出し元の FGJ_TOKEN=leaked-from-caller を含まない", c.Env)
+		}
+	})
 }
 
 func hasFGJToken(environ []string) bool {

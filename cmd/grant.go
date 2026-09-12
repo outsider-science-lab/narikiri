@@ -88,6 +88,10 @@ func grantCommand(host, owner, repo, login string) *exec.Cmd {
 // 「NARIKIRI_ADMIN_TOKEN が無ければ fgj 自身の保存済み token に解決を任せる」という
 // 意図が呼び出し元の環境次第で崩れる。既存の FGJ_TOKEN は必ず取り除いた上で、
 // adminToken が空でなければ FGJ_TOKEN として積み直す。
+//
+// token を渡せる環境変数（NARIKIRI_ADMIN_TOKEN と FGJ_TOKEN）が2つある以上、
+// 両方セットされていたときにどちらが勝つかを決めておかないと後で挙動について揉める。
+// ここでは NARIKIRI_ADMIN_TOKEN が常に勝つ。呼び出し元の FGJ_TOKEN は無視される。
 func grantEnv(environ []string, adminToken string) []string {
 	out := make([]string, 0, len(environ)+1)
 	for _, e := range environ {
