@@ -63,26 +63,29 @@ characters:
         token: gto_xxxxxxxx
 ```
 
-秘密鍵と PAT の値そのものが入るので、所有者だけが読める形で置く。narikiri がディレクトリと
-ファイルを作るときにそう設定し、読むときにも確かめる。
+### 設定ファイルの権限
+
+秘密鍵と PAT の値そのものが入るので、所有者だけが読める形で置く。narikiri がディレクトリとファイルを作るときにそう設定し、読むときにも確かめる。
 
 - POSIX: ファイル 0600 / ディレクトリ 0700
 - Windows: 所有者・SYSTEM・Administrators だけを許し、継承を切った DACL。ディレクトリには
   `(OI)(CI)` を付けるので、あとから中に作られたファイルにも継承される
 
 他のユーザーから読める状態になっていたら、`setup` を含めどのコマンドも直し方
-（`chmod` / `icacls`）を示して止まる。権限を直すのは narikiri ではなくこれらの
-コマンドの役目。`config.yaml` を消して `setup` で作り直してもよい（無いファイルは
-検査の対象外なので通る）。
+（`chmod` / `icacls`）を示して止まる。
 Windows で緩さの原因が親ディレクトリからの継承なら、エラーがディレクトリを直す
 `icacls` も併せて示す（ファイルだけ直しても次の同期で戻るため）。
+権限が変わった事に心当たりがあれば、これらのコマンドを使って直す。`config.yaml` を消して `setup` で作り直してもよい。
 
-`setup` が書く。`--host` を省略すると、フォージには触らず `fallback_identity` だけを
-`--name`/`--email` から直接設定する（フォージを使わない、ローカル専用のキャラクター向け）。
+### ローカルキャラクター
+
+`setup` を実行する時に `--host` を省略すると、フォージには触らず `fallback_identity` だけを `--name`/`--email` から直接設定する（フォージを使わない、ローカル専用のキャラクター向け）。
 
 ```bash
 narikiri setup sakurai-koto --name "sakurai-koto[bot]" --email "123456789+sakurai-koto[bot]@users.noreply.github.com"
 ```
+
+### Github App
 
 GitHub App は事前に GitHub 側で作り、App ID と秘密鍵を渡す。
 
@@ -91,33 +94,31 @@ narikiri setup sakurai-koto --host github.com --app-id 1234567 --private-key ~/k
 narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
 ```
 
+### Forgejo bot用アカウント
+
 Forgejo には GitHub App に相当する仕組みが無いので、bot は普通のユーザーアカウント + PAT になる。
 `setup` は admin API でアカウントを作り、sudo で bot 名義の token を発行する。
 
-アカウントの作成には `write:admin` スコープの token が要る。日常使いの `fgj` の token に
-それを持たせずに済むよう、`NARIKIRI_ADMIN_TOKEN` から読む（引数にすると `ps` と
-シェル履歴に残るので環境変数で渡す）。設定されていなければ `fgj auth login` 済みの
-`~/.config/fgj/config.yaml` から読む。
+#### アカウント作成
+
+アカウントの作成には `write:admin` スコープの token が要る。日常使いの `fgj` の token にそれを持たせずに済むよう、`NARIKIRI_ADMIN_TOKEN` から読む。
+設定されていなければ `fgj auth login` 済みの `~/.config/fgj/config.yaml` から読む。
+
+さらに、bot 名義の token 発行だけは admin の token では通らず、実パスワードでの Basic 認証が要る。`NARIKIRI_ADMIN_LOGIN`（省略時は `~/.config/fgj/config.yaml` の `user`）と `NARIKIRI_ADMIN_PASSWORD` から読む。
 
 ```bash
 read -rs NARIKIRI_ADMIN_TOKEN && export NARIKIRI_ADMIN_TOKEN
-narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
-unset NARIKIRI_ADMIN_TOKEN
-```
-
-bot 名義の token 発行だけは admin の token では通らず、実パスワードでの Basic 認証が要る
-（Forgejo v11.0.4 でのトークン発行 API の仕様変更、forgejo/forgejo#9070）。`NARIKIRI_ADMIN_LOGIN`
-（省略時は `~/.config/fgj/config.yaml` の `user`）と `NARIKIRI_ADMIN_PASSWORD` から読む。
-
-```bash
 read -rs NARIKIRI_ADMIN_PASSWORD && export NARIKIRI_ADMIN_PASSWORD
 narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
+unset NARIKIRI_ADMIN_TOKEN
 unset NARIKIRI_ADMIN_PASSWORD
 ```
 
 **Forgejo はコミットの作者リンクをメールアドレスで判定する。** `--email` に渡した
 アドレスがそのまま `GIT_AUTHOR_EMAIL` になるので、bot アカウントに登録するアドレスと
 コミットのアドレスは必ず一致する。
+
+#### コラボレーターとして追加
 
 bot は対象リポジトリの collaborator でないと private リポジトリを読めず、PR も作れない
 （`The target couldn't be found.` で落ちる）。`grant` で追加する。
