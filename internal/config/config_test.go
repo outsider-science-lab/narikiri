@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,15 +49,18 @@ func TestSaveInLooseDirectory(t *testing.T) {
 		t.Errorf("Save した config.yaml の Check が失敗した: %v", err)
 	}
 
-	// 書き戻しでも緩まない（git pull が継承 ACL で作り直した config.yaml を setup が
-	// 上書きする状況に相当）。os.Rename が明示 DACL を保ったまま上書きすることの
-	// 確認でもある。os.Remove を挟むのは、既存ファイルへの os.WriteFile はセキュリ
-	// ティ記述子を作り直さず、直前に Save が立てた D:P が残ってしまうため
-	// （それでは looseDir の継承 ACL を引き継いだ「緩いファイル」を再現できない）。
+	// Save（Write）はその場所に何があっても、新しく作った保護済みファイルで完全に
+	// 置き換える（os.Rename は既存ファイルの DACL を引き継がない）。setup は
+	// 既存の config が緩ければ LoadOrEmpty の時点で止まるので、この上書きが
+	// 実際に走るのは Load が通った後（＝緩くなかった場合）や config.yaml がまだ
+	// 無い場合に限られるが、Write 自身の性質として確認しておく。os.Remove を挟むのは、
+	// 既存ファイルへの os.WriteFile はセキュリティ記述子を作り直さず、直前の Save が
+	// 立てた D:P が残ってしまうため（それでは looseDir の継承 ACL を引き継いだ
+	// 「緩いファイル」を再現できない）。
 	os.Remove(path)
 	writeLoose(t, path)
 	if err := secretfile.Check(path); err == nil {
-		t.Fatal("前提が崩れている: git が作り直した想定の緩いファイルの Check が通ってしまった")
+		t.Fatal("前提が崩れている: 緩いファイルの Check が通ってしまった")
 	}
 	if err := newTestConfig().Save(path); err != nil {
 		t.Fatal(err)
@@ -73,9 +75,23 @@ func TestSaveInLooseDirectory(t *testing.T) {
 	}
 }
 
-// 検査に落ちても setup（LoadOrEmpty）は止まらず、警告して読み進む。
-// ここで止めると、緩い設定を setup で直すことすらできなくなる。
-func TestLoadOrEmptyWarnsOnInsecureAndContinues(t *testing.T) {
+// 緩い設定は Load が止める（run / resolve / token / list / grant が通る経路）。
+func TestLoadRejectsInsecure(t *testing.T) {
+	dir := looseDir(t)
+	path := filepath.Join(dir, "config.yaml")
+	writeLoose(t, path)
+
+	if _, err := Load(path); err == nil {
+		t.Fatal("緩い設定で Load が止まらなかった")
+	}
+}
+
+// setup（LoadOrEmpty）も、既存の緩い設定に対しては他のコマンドと同じく止まる。
+// 自己修復（警告して書き戻す）はしない。ssh-keygen が既存の鍵を直さないのと
+// 同じで、直すのは chmod / icacls という別の道具。逃げ道は config.yaml を消して
+// setup で作り直すこと（TestLoadOrEmptyKeepsBrokenFile が「無い」場合の経路を
+// 別に確認している）。
+func TestLoadOrEmptyRejectsInsecure(t *testing.T) {
 	dir := looseDir(t)
 	path := filepath.Join(dir, "config.yaml")
 
@@ -92,35 +108,13 @@ func TestLoadOrEmptyWarnsOnInsecureAndContinues(t *testing.T) {
 		t.Fatal("前提が崩れている: 緩い config.yaml の Check が通ってしまった")
 	}
 
-	cfg, err := LoadOrEmpty(path)
-	if err != nil {
-		t.Fatalf("検査エラーで止まった（警告して読み進むはず）: %v", err)
-	}
-	if len(cfg.Characters) == 0 {
-		t.Error("空の Config が返った（検査エラーで中身を捨てている）")
+	if _, err := LoadOrEmpty(path); err == nil {
+		t.Fatal("緩い設定で setup（LoadOrEmpty）が止まらなかった")
 	}
 }
 
-// 緩い設定は Load が止める（run / resolve / token / list / grant が通る経路）。
-// setup（LoadOrEmpty）だけが読み進めることは TestLoadOrEmptyWarnsOnInsecureAndContinues
-// で確認済みなので、ここでは Load 単体が止まることを固定する。
-func TestLoadRejectsInsecure(t *testing.T) {
-	dir := looseDir(t)
-	path := filepath.Join(dir, "config.yaml")
-	writeLoose(t, path)
-
-	_, err := Load(path)
-	var insecure *InsecureConfigError
-	if !errors.As(err, &insecure) {
-		t.Fatalf("緩い設定で Load が止まらなかった: %v", err)
-	}
-}
-
-// 設定ファイルがまだ無いだけの場合を、緩いと誤検知してはいけない。Load は
-// errors.Is(err, os.ErrNotExist) に依存しており、これは Windows では
-// 「GetNamedSecurityInfo が返す ERROR_PATH_NOT_FOUND が os.ErrNotExist を満たす」
-// という、コードからは見えない不変条件に乗っている。崩れると初回の
-// narikiri setup が偽の警告つきで落ちる。
+// 設定ファイルがまだ無いだけの場合は、緩いという理由では止めない
+// （setup で新規に作れる必要がある）。
 func TestLoadMissingFileIsNotInsecure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.yaml")
 
@@ -128,9 +122,8 @@ func TestLoadMissingFileIsNotInsecure(t *testing.T) {
 	if err == nil {
 		t.Fatal("無い設定ファイルの Load が成功してしまった")
 	}
-	var insecure *InsecureConfigError
-	if errors.As(err, &insecure) {
-		t.Fatalf("無いだけの設定ファイルが InsecureConfigError になった: %v", err)
+	if !strings.Contains(err.Error(), "設定が無い") {
+		t.Fatalf("無いだけの設定ファイルのエラーが想定と違う: %v", err)
 	}
 
 	cfg, err := LoadOrEmpty(path)

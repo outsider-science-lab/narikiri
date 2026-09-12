@@ -113,6 +113,39 @@ func TestMkdirAllConcurrent(t *testing.T) {
 	}
 }
 
+// 緩さが親ディレクトリからの継承 ACE によるものなら、案内にディレクトリ側も
+// 締める必要がある旨が乗る（ファイルだけ直しても次の同期で戻るため）。
+func TestCheckMentionsDirectoryWhenInherited(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("継承 ACE の検証は Windows 専用")
+	}
+	dir := filepath.Join(t.TempDir(), "loose")
+	if err := os.Mkdir(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	// S-1-1-0 は Everyone の well-known SID。(OI)(CI) で中のファイルにも継承させる。
+	out, err := exec.Command("icacls", dir, "/grant", "*S-1-1-0:(OI)(CI)(R)").CombinedOutput()
+	if err != nil {
+		t.Fatalf("icacls: %v\n%s", err, out)
+	}
+
+	path := filepath.Join(dir, "secret.txt")
+	if err := os.WriteFile(path, []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err = Check(path)
+	if err == nil {
+		t.Fatal("継承で緩いファイルの Check が通ってしまった")
+	}
+	if !strings.Contains(err.Error(), "親ディレクトリから継承") {
+		t.Errorf("継承 ACE なのにディレクトリ側を締める案内が乗っていない: %v", err)
+	}
+	if !strings.Contains(err.Error(), `icacls "`+dir+`"`) {
+		t.Errorf("ディレクトリを直す icacls コマンドが見当たらない: %v", err)
+	}
+}
+
 // loosen は path を、所有者以外からも読める状態にする（テスト専用）。
 func loosen(t *testing.T, path string) {
 	t.Helper()

@@ -200,9 +200,9 @@ func describeSID(sid *windows.SID) string {
 // ファイルに inherit-only（`(IO)`）の ACE が載っているのは異常なので、これも
 // 除外しない。
 //
-// GetNamedSecurityInfo 自体が失敗した場合（非 NTFS ボリュームなど）は、
-// 「緩いと確認できた」わけではないので LooseError で包まず、生のエラーを返す
-// （呼び出し元はこれを Write で書き戻しても直る保証が無い扱いにする）。
+// 緩いと判明しても直さない（ssh-keygen が既存の鍵を直さないのと同じで、
+// 直すのは chmod / icacls という別の道具）。GetNamedSecurityInfo 自体が
+// 失敗した場合（非 NTFS ボリュームなど）も、区別せずそのままエラーを返す。
 func Check(path string) error {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
@@ -223,12 +223,12 @@ func Check(path string) error {
 		// 非昇格ユーザーはそれもできない（icacls /setowner は 1307 で失敗する）。
 		// この設定はすでに他人の管理下にあった可能性があるので、パーミッションを
 		// 直す案内ではなく、秘密の失効を案内する。
-		return &LooseError{err: fmt.Errorf(
+		return fmt.Errorf(
 			"%s の所有者が %s になっている（自分でも SYSTEM でも Administrators でもない）。"+
 				"パーミッションを直しても直らない。この設定はすでに他人の管理下にあった"+
 				"可能性があるので、PAT と GitHub App の秘密鍵を失効させ、"+
 				"`narikiri setup` で作り直す",
-			path, describeSID(owner))}
+			path, describeSID(owner))
 	}
 
 	// 第2戻り値は「DACL が既定値か」（defaulted）で、「有るか」ではない。
@@ -238,13 +238,17 @@ func Check(path string) error {
 		return fmt.Errorf("%s の DACL を読めない: %w", path, err)
 	}
 	if dacl == nil {
-		return &LooseError{err: insecureError(path, nil, "DACL が無い（誰でもアクセスできる）")}
+		return insecureError(path, nil, false, "DACL が無い（誰でもアクセスできる）")
 	}
 	// 見つかった許可対象外の trustee は途中で止めず全部集める。継承ではなく
 	// 明示的に付いた ACE（icacls /grant で後から足されたものなど）は
 	// /inheritance:r では消えないので、/remove:g で個別に外す必要がある。
+	// 継承された ACE（INHERITED_ACE）が混じっていたら、ファイルだけ直しても
+	// 親ディレクトリの DACL がそのままなので、次に config.yaml が作り直された
+	// ときに戻ることも案内する。
 	var extra []*windows.SID
 	var reasons []string
+	var inherited bool
 	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
@@ -259,9 +263,12 @@ func Check(path string) error {
 		}
 		extra = append(extra, sid)
 		reasons = append(reasons, describeSID(sid))
+		if ace.Header.AceFlags&windows.INHERITED_ACE != 0 {
+			inherited = true
+		}
 	}
 	if len(extra) > 0 {
-		return &LooseError{err: insecureError(path, extra, fmt.Sprintf("%s に許可 ACE がある", strings.Join(reasons, ", ")))}
+		return insecureError(path, extra, inherited, fmt.Sprintf("%s に許可 ACE がある", strings.Join(reasons, ", ")))
 	}
 	return nil
 }
@@ -276,7 +283,10 @@ func Check(path string) error {
 // extra は DACL に載っていた許可対象外の trustee で、/remove:g で個別に外す。
 // /inheritance:r は継承された ACE しか消さず、/grant:r は列挙した trustee 自身の
 // 権限しか置き換えないので、明示的に付いた ACE を消すには /remove:g が要る。
-func insecureError(path string, extra []*windows.SID, reason string) error {
+// inherited は、extra の中に継承された ACE が含まれていたか。含まれていれば、
+// 案内する icacls はファイルだけを直すので、親ディレクトリの DACL も同様に
+// 締めないと次の同期（git pull など）で緩さが戻ることを併せて案内する。
+func insecureError(path string, extra []*windows.SID, inherited bool, reason string) error {
 	self, err := currentUserSID()
 	if err != nil {
 		return fmt.Errorf("%s が所有者以外から触れる（%s）が、直し方を組めない: %w", path, reason, err)
@@ -295,5 +305,20 @@ func insecureError(path string, extra []*windows.SID, reason string) error {
 		fmt.Fprintf(&b, ` /remove:g "*%s"`, sid.String())
 	}
 	fmt.Fprintf(&b, ` /grant:r "*%s:(F)" "*%s:(F)" "*%s:(F)"`, system.String(), admins.String(), self.String())
-	return fmt.Errorf("%s が所有者以外から触れる（%s）。次で直す:\n%s", path, reason, b.String())
+
+	if !inherited {
+		return fmt.Errorf("%s が所有者以外から触れる（%s）。次で直す:\n%s", path, reason, b.String())
+	}
+	// 親ディレクトリからの継承なので、ファイルだけ直しても次に config.yaml が
+	// 作り直されたとき（git pull など）に戻る。ディレクトリ側も同じ trustee で
+	// 締め、(OI)(CI) で中に作られるファイルへの継承を続けさせる。
+	dir := filepath.Dir(path)
+	var db strings.Builder
+	fmt.Fprintf(&db, `icacls "%s" /inheritance:r`, dir)
+	fmt.Fprintf(&db, ` /grant:r "*%s:(OI)(CI)(F)" "*%s:(OI)(CI)(F)" "*%s:(OI)(CI)(F)"`, system.String(), admins.String(), self.String())
+	return fmt.Errorf(
+		"%s が所有者以外から触れる（%s）。次で直す:\n%s\n"+
+			"これは親ディレクトリから継承された許可なので、ディレクトリ側も締めないと"+
+			"次に config.yaml が作り直されたとき（git pull など）に戻る:\n%s",
+		path, reason, b.String(), db.String())
 }

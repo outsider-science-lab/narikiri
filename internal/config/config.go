@@ -93,34 +93,16 @@ func DefaultPath() (string, error) {
 	return filepath.Join(base, "narikiri", "config.yaml"), nil
 }
 
-// InsecureConfigError は、設定ファイルが所有者以外から触れる状態にあることを示す
-// （POSIX のパーミッション、Windows の DACL）。setup はこれを errors.As で拾い、
-// 止めずに警告だけ出して読み進める。
-type InsecureConfigError struct {
-	Err error
-}
-
-func (e *InsecureConfigError) Error() string { return e.Err.Error() }
-func (e *InsecureConfigError) Unwrap() error { return e.Err }
-
 // Load は設定ファイルを読む。読む前に、所有者以外から触れる状態でないか検査する
-// （トークンと秘密鍵が入っているため）。
-//
-// 「無い」以外のエラーは、緩いと確認できた（secretfile.LooseError）場合だけ
-// InsecureConfigError にする。検査そのものができなかった場合（Windows で
-// GetNamedSecurityInfo が失敗する非 NTFS ボリュームなど）は、LoadOrEmpty が
-// 警告に降格させて読み進めてしまわないよう、素のエラーのまま返して止める
-// （書き戻しても直る保証が無いものを「緩いから直る」扱いにしない）。
+// （トークンと秘密鍵が入っているため）。緩ければエラーで止める。直すのは
+// narikiri の役目ではない（chmod / icacls で直す。ssh-keygen が既存の鍵を
+// 直さないのと同じで、直す役は別の道具に任せる）。
 func Load(path string) (*Config, error) {
 	if path == "" {
 		return nil, errors.New("設定ファイルのパスが決まらない（--config で渡す）")
 	}
 	if err := secretfile.Check(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		var loose *secretfile.LooseError
-		if errors.As(err, &loose) {
-			return nil, &InsecureConfigError{Err: err}
-		}
-		return nil, fmt.Errorf("%s の権限を検査できない: %w", path, err)
+		return nil, err
 	}
 	return readConfig(path)
 }
@@ -143,20 +125,15 @@ func readConfig(path string) (*Config, error) {
 
 // LoadOrEmpty は設定ファイルを読み、まだ無ければ空の Config を返す（setup が使う）。
 //
-// 「無い」以外のエラーはそのまま返す。読めなかった設定を空と見なして書き戻すと、
-// このファイルにしか無いトークンと秘密鍵を消してしまう。ただし権限・ACL の検査に
-// 落ちただけなら、警告を出して読み進める。ここで止めると、緩い設定を setup で
-// 直すことすらできなくなる。setup は最後に Save するので、書き戻しで保護が
-// 付き直る（自己修復）。
+// 「無い」以外のエラーはそのまま返して止める。他のコマンドと同じ（Load を直接呼ぶ
+// のと同じ挙動）。読めなかった設定を空と見なして書き戻すと、このファイルにしか
+// 無いトークンと秘密鍵を消してしまう。緩い設定も直さない（chmod / icacls で直す）。
+// 逃げ道は config.yaml を消して setup で作り直すこと（Check は無いファイルを
+// 対象外にするので通る）。
 func LoadOrEmpty(path string) (*Config, error) {
 	cfg, err := Load(path)
 	if err == nil {
 		return cfg, nil
-	}
-	var insecure *InsecureConfigError
-	if errors.As(err, &insecure) {
-		fmt.Fprintf(os.Stderr, "警告: %v\n", err)
-		return readConfig(path)
 	}
 	if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
 		return &Config{Characters: map[string]*Character{}}, nil
