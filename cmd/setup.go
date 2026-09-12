@@ -12,6 +12,7 @@ import (
 	forgejo "codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3"
 	"github.com/google/go-github/v88/github"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
 
 	"github.com/outsider-science-lab/narikiri/internal/config"
@@ -41,8 +42,8 @@ config.yaml に書く。インストール先の選択はしない（実行時�
 App を新しい org に入れても設定を触らずに動く）。
 
 Forgejo では bot 用のユーザーアカウントを admin API で作り、その名義の
-personal access token を発行して保存する。トークン発行には admin の実パスワード
-（NARIKIRI_ADMIN_PASSWORD）が要る。`,
+personal access token を発行して保存する。トークン発行には admin の実パスワードが要る。
+NARIKIRI_ADMIN_PASSWORD を設定するか、対話的な端末ならその場でエコー無しに入力する。`,
 	Example: `  narikiri setup sakurai-koto --name "sakurai-koto[bot]" --email "123456789+sakurai-koto[bot]@users.noreply.github.com"
   narikiri setup sakurai-koto --host github.com --app-id 1234567 --private-key ~/koto.pem
   narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com`,
@@ -324,12 +325,30 @@ func humanLogin(host string) (string, error) {
 }
 
 // humanPassword は、bot 名義の token を発行する Basic 認証に要る admin の実パスワードを取る。
-// 保存はせず、この呼び出しの間だけ使う。
+// 保存はせず、この呼び出しの間だけ使う。環境変数が無ければ、端末が対話的なときだけ
+// エコー無しでその場で入力を求める（パイプ実行など非対話的なときは promptPassword が
+// term.IsTerminal で弾く）。
 func humanPassword() (string, error) {
 	if password := os.Getenv(adminPasswordEnv); password != "" {
 		return password, nil
 	}
-	return "", fmt.Errorf("token 発行には admin の実パスワードが要る（%s）", adminPasswordEnv)
+	return promptPassword()
+}
+
+func promptPassword() (string, error) {
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return "", fmt.Errorf("token 発行には admin の実パスワードが要る（%s、または対話的に入力できる端末で実行する）", adminPasswordEnv)
+	}
+	fmt.Fprint(os.Stderr, "admin の実パスワード（bot 名義の token 発行にのみ使い、保存しない）: ")
+	password, err := term.ReadPassword(int(os.Stdin.Fd()))
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", fmt.Errorf("パスワードを読めない: %w", err)
+	}
+	if len(password) == 0 {
+		return "", fmt.Errorf("token 発行には admin の実パスワードが要る（%s）", adminPasswordEnv)
+	}
+	return string(password), nil
 }
 
 // loadFgjHost は fgj の設定ファイル（~/.config/fgj/config.yaml）から、

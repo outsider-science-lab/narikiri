@@ -104,13 +104,19 @@ Forgejo には GitHub App に相当する仕組みが無いので、bot は普�
 アカウントの作成には `write:admin` スコープの token が要る。日常使いの `fgj` の token にそれを持たせずに済むよう、`NARIKIRI_ADMIN_TOKEN` から読む。
 設定されていなければ `fgj auth login` 済みの `~/.config/fgj/config.yaml` から読む。
 
-さらに、bot 名義の token 発行だけは admin の token では通らず、実パスワードでの Basic 認証が要る。`NARIKIRI_ADMIN_LOGIN`（省略時は `~/.config/fgj/config.yaml` の `user`）と `NARIKIRI_ADMIN_PASSWORD` から読む。
+さらに、bot 名義の token 発行だけは admin の token では通らず、実パスワードでの Basic 認証が要る。ログイン名は `NARIKIRI_ADMIN_LOGIN`（省略時は `~/.config/fgj/config.yaml` の `user`）から読む。パスワードは `NARIKIRI_ADMIN_PASSWORD` があればそれを使い、無ければ対話的な端末でその場でエコー無しに入力を求める。
 
 ```bash
 read -rs NARIKIRI_ADMIN_TOKEN && export NARIKIRI_ADMIN_TOKEN
-read -rs NARIKIRI_ADMIN_PASSWORD && export NARIKIRI_ADMIN_PASSWORD
 narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
 unset NARIKIRI_ADMIN_TOKEN
+```
+
+非対話的に実行するときは、パスワードも環境変数で渡す。
+
+```bash
+read -rs NARIKIRI_ADMIN_PASSWORD && export NARIKIRI_ADMIN_PASSWORD
+narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
 unset NARIKIRI_ADMIN_PASSWORD
 ```
 
