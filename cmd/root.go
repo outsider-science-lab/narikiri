@@ -12,6 +12,7 @@ import (
 	"github.com/outsider-science-lab/narikiri/internal/config"
 	"github.com/outsider-science-lab/narikiri/internal/forge"
 	"github.com/outsider-science-lab/narikiri/internal/remote"
+	"github.com/outsider-science-lab/narikiri/internal/version"
 )
 
 var (
@@ -28,6 +29,7 @@ var rootCmd = &cobra.Command{
 
 宛先は origin の URL から判定し、ホストごとに GH_TOKEN / FGJ_TOKEN を
 使い分ける。フォージでない origin では名義だけを設定する。`,
+	Version:       version.String(),
 	SilenceUsage:  true,
 	SilenceErrors: true, // エラーは Execute で一度だけ出す
 }
