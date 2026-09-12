@@ -86,11 +86,8 @@ func TestLoadRejectsInsecure(t *testing.T) {
 	}
 }
 
-// setup（LoadOrEmpty）も、既存の緩い設定に対しては他のコマンドと同じく止まる。
-// 自己修復（警告して書き戻す）はしない。ssh-keygen が既存の鍵を直さないのと
-// 同じで、直すのは chmod / icacls という別の道具。逃げ道は config.yaml を消して
-// setup で作り直すこと（TestLoadOrEmptyKeepsBrokenFile が「無い」場合の経路を
-// 別に確認している）。
+// setup（LoadOrEmpty）も、既存の緩い設定に対しては止まる。設定が「無い」場合の
+// 経路は TestLoadOrEmptyKeepsBrokenFile が別に確認している。
 func TestLoadOrEmptyRejectsInsecure(t *testing.T) {
 	dir := looseDir(t)
 	path := filepath.Join(dir, "config.yaml")

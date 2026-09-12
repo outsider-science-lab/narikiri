@@ -4,6 +4,10 @@
 // POSIX ではパーミッションビット（ファイル 0600 / ディレクトリ 0700）、
 // Windows では継承を切った DACL（所有者・SYSTEM・Administrators のみ許可）で
 // 同じことを行う。OS 差分は secretfile_unix.go / secretfile_windows.go に閉じる。
+//
+// 締めるのは自分で作るときだけで、既にあるものは Check がエラーにして直し方を
+// 示すにとどめる。直す役は chmod / icacls という別の道具に任せる
+// （ssh-keygen が新しい鍵を 0600 で作る一方、既存の鍵は直さないのと同じ）。
 package secretfile
 
 import (

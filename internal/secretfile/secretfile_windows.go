@@ -200,9 +200,8 @@ func describeSID(sid *windows.SID) string {
 // ファイルに inherit-only（`(IO)`）の ACE が載っているのは異常なので、これも
 // 除外しない。
 //
-// 緩いと判明しても直さない（ssh-keygen が既存の鍵を直さないのと同じで、
-// 直すのは chmod / icacls という別の道具）。GetNamedSecurityInfo 自体が
-// 失敗した場合（非 NTFS ボリュームなど）も、区別せずそのままエラーを返す。
+// GetNamedSecurityInfo 自体が失敗した場合（非 NTFS ボリュームなど）も、
+// 区別せずそのままエラーを返す。
 func Check(path string) error {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {

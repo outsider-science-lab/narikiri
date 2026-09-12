@@ -94,9 +94,7 @@ func DefaultPath() (string, error) {
 }
 
 // Load は設定ファイルを読む。読む前に、所有者以外から触れる状態でないか検査する
-// （トークンと秘密鍵が入っているため）。緩ければエラーで止める。直すのは
-// narikiri の役目ではない（chmod / icacls で直す。ssh-keygen が既存の鍵を
-// 直さないのと同じで、直す役は別の道具に任せる）。
+// （トークンと秘密鍵が入っているため）。緩ければエラーで止める。
 func Load(path string) (*Config, error) {
 	if path == "" {
 		return nil, errors.New("設定ファイルのパスが決まらない（--config で渡す）")
@@ -125,11 +123,8 @@ func readConfig(path string) (*Config, error) {
 
 // LoadOrEmpty は設定ファイルを読み、まだ無ければ空の Config を返す（setup が使う）。
 //
-// 「無い」以外のエラーはそのまま返して止める。他のコマンドと同じ（Load を直接呼ぶ
-// のと同じ挙動）。読めなかった設定を空と見なして書き戻すと、このファイルにしか
-// 無いトークンと秘密鍵を消してしまう。緩い設定も直さない（chmod / icacls で直す）。
-// 逃げ道は config.yaml を消して setup で作り直すこと（Check は無いファイルを
-// 対象外にするので通る）。
+// 「無い」以外のエラーはそのまま返す。読めなかった設定を空と見なして書き戻すと、
+// このファイルにしか無いトークンと秘密鍵を消してしまう。
 func LoadOrEmpty(path string) (*Config, error) {
 	cfg, err := Load(path)
 	if err == nil {
