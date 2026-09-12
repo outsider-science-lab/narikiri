@@ -96,12 +96,23 @@ Forgejo には GitHub App に相当する仕組みが無いので、bot は普�
 
 アカウントの作成には `write:admin` スコープの token が要る。日常使いの `fgj` の token に
 それを持たせずに済むよう、`NARIKIRI_ADMIN_TOKEN` から読む（引数にすると `ps` と
-シェル履歴に残るので環境変数で渡す）。設定されていなければ `fgj auth token` を使う。
+シェル履歴に残るので環境変数で渡す）。設定されていなければ `fgj auth login` 済みの
+`~/.config/fgj/config.yaml` から読む。
 
 ```bash
 read -rs NARIKIRI_ADMIN_TOKEN && export NARIKIRI_ADMIN_TOKEN
 narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
 unset NARIKIRI_ADMIN_TOKEN
+```
+
+bot 名義の token 発行だけは admin の token では通らず、実パスワードでの Basic 認証が要る
+（Forgejo v11.0.4 でのトークン発行 API の仕様変更、forgejo/forgejo#9070）。`NARIKIRI_ADMIN_LOGIN`
+（省略時は `~/.config/fgj/config.yaml` の `user`）と `NARIKIRI_ADMIN_PASSWORD` から読む。
+
+```bash
+read -rs NARIKIRI_ADMIN_PASSWORD && export NARIKIRI_ADMIN_PASSWORD
+narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
+unset NARIKIRI_ADMIN_PASSWORD
 ```
 
 **Forgejo はコミットの作者リンクをメールアドレスで判定する。** `--email` に渡した
