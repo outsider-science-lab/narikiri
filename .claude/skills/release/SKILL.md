@@ -32,8 +32,10 @@ go vet ./... && go test ./...
 
 ## 2. 全プラットフォーム分ビルドする
 
-`CGO_ENABLED=0` の静的リンク、`-trimpath -ldflags="-s -w"` で揃える（過去のリリースと
-ビルドオプションを合わせておくと、同じソースからは同じハッシュが再現できる）。
+`CGO_ENABLED=0` の静的リンク、`-trimpath -ldflags="-s -w -X .../internal/version.Version=$V"` で揃える
+（過去のリリースとビルドオプションを合わせておくと、同じソース・同じタグからは同じハッシュが再現できる）。
+`-X` で `internal/version.Version` にタグを埋め込むことで `narikiri -v` / `narikiri --version` が
+このタグを表示する（埋め込まないと `go run` や `go install` と同じ `dev+<commit>` 表示になってしまう）。
 
 ```bash
 V=vX.Y.Z          # 0. で決めたタグ
@@ -43,7 +45,9 @@ mkdir -p "$OUT"
 build() {
   goos=$1; goarch=$2; ext=$3
   out="$OUT/narikiri-${V}-${goos}-${goarch}${ext}"
-  CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -ldflags="-s -w" -o "$out" .
+  CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath \
+    -ldflags="-s -w -X github.com/outsider-science-lab/narikiri/internal/version.Version=${V}" \
+    -o "$out" .
 }
 build linux   amd64 ""
 build linux   arm64 ""
@@ -53,6 +57,10 @@ build windows amd64 ".exe"
 
 cd "$OUT" && sha256sum narikiri-${V}-* > SHA256SUMS
 ```
+
+ビルド環境と同じ OS/arch の1本を `-v` で実行し、`narikiri version $V` が出ることを確認する
+（`internal/version.Version` への `-X` 埋め込みが効いているかの確認。クロスコンパイルした他の
+OS/arch のバイナリは実行できないので確認しなくてよい）。
 
 `file narikiri-${V}-windows-amd64.exe` で `PE32+ executable` になっていることを確認する。
 `GOOS=windows` はコンパイルが通るだけでは実機動作の保証にならない
