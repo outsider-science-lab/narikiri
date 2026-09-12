@@ -11,7 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/outsider-science-lab/narikiri/internal/atomicfile"
+	"github.com/outsider-science-lab/narikiri/internal/secretfile"
 	"github.com/outsider-science-lab/narikiri/internal/xdg"
 )
 
@@ -93,11 +93,19 @@ func DefaultPath() (string, error) {
 	return filepath.Join(base, "narikiri", "config.yaml"), nil
 }
 
-// Load は設定ファイルを読む。
+// Load は設定ファイルを読む。読む前に、所有者以外から触れる状態でないか検査する
+// （トークンと秘密鍵が入っているため）。緩ければエラーで止める。
 func Load(path string) (*Config, error) {
 	if path == "" {
 		return nil, errors.New("設定ファイルのパスが決まらない（--config で渡す）")
 	}
+	if err := secretfile.Check(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return readConfig(path)
+}
+
+func readConfig(path string) (*Config, error) {
 	buf, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -186,10 +194,10 @@ func (cfg *Config) Save(path string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := secretfile.MkdirAll(filepath.Dir(path)); err != nil {
 		return err
 	}
-	return atomicfile.Write(path, buf, 0o600)
+	return secretfile.Write(path, buf)
 }
 
 // NormalizePEM は秘密鍵を yaml.v3 が `|` のリテラルブロックで書き出す形に揃える。
