@@ -1,13 +1,17 @@
 package cmd
 
 import (
+	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-github/v88/github"
+	"github.com/spf13/cobra"
 
 	"github.com/outsider-science-lab/narikiri/internal/config"
 )
@@ -163,4 +167,139 @@ func TestAPISchemeWithoutConfig(t *testing.T) {
 	if got := apiScheme("code.ledyba.org"); got != "https" {
 		t.Errorf("apiScheme(code.ledyba.org) = %q, want https", got)
 	}
+}
+
+// setupForgejoTestEnv は setupForgejo を httptest サーバーに対して実行する環境を整える。
+// flagHost をサーバーのアドレスに差し替え、fgj config に api_protocol: http を書き、
+// 認証情報は環境変数で渡してプロンプトを避ける。
+func setupForgejoTestEnv(t *testing.T, handler http.HandlerFunc) *config.Character {
+	t.Helper()
+	// NewClient はバージョン確認で GET /api/v1/version を叩く（SDK のハンドシェイク）ので、
+	// ここでまとめて応答する。
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/version" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"version":"11.0.4"}`))
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	saved := flagHost
+	t.Cleanup(func() { flagHost = saved })
+	flagHost = strings.TrimPrefix(server.URL, "http://")
+
+	savedEmail := setupEmail
+	t.Cleanup(func() { setupEmail = savedEmail })
+	setupEmail = "koto@example.com"
+
+	// ホストキーは 127.0.0.1:PORT 形式（コロンを含む）なので %q で引用する。
+	writeFgjConfig(t, fmt.Sprintf("hosts:\n  %q:\n    api_protocol: http\n", flagHost))
+	t.Setenv("NARIKIRI_ADMIN_TOKEN", "admin-tok")
+	t.Setenv("NARIKIRI_ADMIN_LOGIN", "ledyba")
+	t.Setenv("NARIKIRI_ADMIN_PASSWORD", "s3cret-pass")
+
+	return &config.Character{Name: "koto"}
+}
+
+// CreateAccessToken が 401 を返したとき、Forgejo がエラーメッセージに含めて返す
+// パスワードがそのまま出力されないことを固定化する（#25）。
+func TestSetupForgejoToken401HidesPassword(t *testing.T) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/koto":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":1,"login":"koto"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/users/koto/tokens":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"user's password is invalid [uid: 1, name: ledyba]\naccess token does not exist [sha: s3cret-pass]\ntask with token \"s3cret-pass\": resource does not exist"}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}
+	c := setupForgejoTestEnv(t, handler)
+
+	err := setupForgejo(noopCmd(t), c)
+	if err == nil {
+		t.Fatal("setupForgejo() = nil, want 401")
+	}
+	got := err.Error()
+	if strings.Contains(got, "s3cret-pass") {
+		t.Errorf("エラーメッセージにパスワードが漏れた: %q", got)
+	}
+	for _, want := range []string{"token を発行できない", "NARIKIRI_ADMIN_LOGIN", "NARIKIRI_ADMIN_PASSWORD"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("エラーメッセージ %q に %q が無い", got, want)
+		}
+	}
+}
+
+// AdminCreateUser が 401 を返したとき、エラーメッセージに admin token が漏れないことを
+// 固定化する（#25）。
+func TestSetupForgejoAdminCreate401HidesToken(t *testing.T) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/koto":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"user does not exist"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/admin/users":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"access token does not exist [sha: admin-tok]\ntask with token \"admin-tok\": resource does not exist"}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}
+	c := setupForgejoTestEnv(t, handler)
+
+	err := setupForgejo(noopCmd(t), c)
+	if err == nil {
+		t.Fatal("setupForgejo() = nil, want 401")
+	}
+	got := err.Error()
+	if strings.Contains(got, "admin-tok") {
+		t.Errorf("エラーメッセージに token が漏れた: %q", got)
+	}
+	for _, want := range []string{"bot アカウントを作れない", "NARIKIRI_ADMIN_TOKEN"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("エラーメッセージ %q に %q が無い", got, want)
+		}
+	}
+}
+
+// 401 以外の失敗は従来どおり SDK のメッセージを包んで返す。
+func TestSetupForgejoNon401KeepsCause(t *testing.T) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/koto":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":1,"login":"koto"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/users/koto/tokens":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"message":"boom"}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}
+	c := setupForgejoTestEnv(t, handler)
+
+	err := setupForgejo(noopCmd(t), c)
+	if err == nil {
+		t.Fatal("setupForgejo() = nil, want error")
+	}
+	if got := err.Error(); !strings.Contains(got, "boom") {
+		t.Errorf("非 401 のエラーが包まれていない: %q", got)
+	}
+}
+
+// noopCmd は出力を捨てる cobra.Command を作る（setupForgejo が進捗を書く先）。
+func noopCmd(t *testing.T) *cobra.Command {
+	t.Helper()
+	cmd := &cobra.Command{}
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	return cmd
 }
