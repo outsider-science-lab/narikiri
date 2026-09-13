@@ -194,7 +194,10 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 	base := apiScheme(flagHost) + "://" + flagHost
 	admin, err := forgejo.NewClient(base, forgejo.SetToken(adminToken))
 	if err != nil {
-		return err
+		// NewClient は生成時にバージョン確認で GET /version を叩く。token が無効だと
+		// Forgejo は 401 のメッセージに token をそのまま含めて返す（#25）ので、
+		// SDK の生メッセージは出さない。
+		return fmt.Errorf("Forgejo に接続できないか、%s の token が無効", adminTokenEnv)
 	}
 
 	out := cmd.OutOrStdout()
@@ -221,7 +224,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 		if err != nil {
 			// 401 のエラーメッセージには送った token がそのまま含まれる（#25）ので、
 			// SDK の生メッセージは出さない。
-			if resp.StatusCode == http.StatusUnauthorized {
+			if resp != nil && resp.StatusCode == http.StatusUnauthorized {
 				return fmt.Errorf("bot アカウントを作れない（%s の token が無効）", adminTokenEnv)
 			}
 			return fmt.Errorf("bot アカウントを作れない（%s に write:admin スコープの token を入れる）: %w", adminTokenEnv, err)
@@ -244,7 +247,11 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 	}
 	asBot, err := forgejo.NewClient(base, forgejo.SetBasicAuth(adminLogin, adminPassword), forgejo.SetSudo(login))
 	if err != nil {
-		return err
+		// NewClient のバージョン確認の GET /version にも Basic 認証ヘッダーが付く。
+		// パスワードが違うと Forgejo は 401 のメッセージに入力値をそのまま含めて返す
+		// （#25）ので、SDK の生メッセージは出さない。上の admin クライアントが同じ
+		// base で既に通っているので、ここで失敗するのは認証が原因。
+		return fmt.Errorf("token を発行できない（%s か %s が間違っている可能性がある）", adminLoginEnv, adminPasswordEnv)
 	}
 	token, resp, err := asBot.CreateAccessToken(login, forgejo.CreateAccessTokenOption{
 		Name: "narikiri",
@@ -257,7 +264,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 	if err != nil {
 		// 401 のエラーメッセージには Basic 認証へ渡したパスワードがそのまま
 		// 含まれる（#25）ので、SDK の生メッセージは出さない。
-		if resp.StatusCode == http.StatusUnauthorized {
+		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
 			return fmt.Errorf("token を発行できない（%s か %s が間違っている可能性がある）", adminLoginEnv, adminPasswordEnv)
 		}
 		return fmt.Errorf("token を発行できない: %w", err)

@@ -175,15 +175,8 @@ func TestAPISchemeWithoutConfig(t *testing.T) {
 func setupForgejoTestEnv(t *testing.T, handler http.HandlerFunc) *config.Character {
 	t.Helper()
 	// NewClient はバージョン確認で GET /api/v1/version を叩く（SDK のハンドシェイク）ので、
-	// ここでまとめて応答する。
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/version" {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"version":"11.0.4"}`))
-			return
-		}
-		handler(w, r)
-	}))
+	// 各テストの handler が /api/v1/version に応答する必要がある。
+	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
 	saved := flagHost
@@ -214,6 +207,9 @@ func TestSetupForgejoToken401HidesPassword(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/users/koto/tokens":
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"message":"user's password is invalid [uid: 1, name: ledyba]\naccess token does not exist [sha: s3cret-pass]\ntask with token \"s3cret-pass\": resource does not exist"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/version":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"version":"11.0.4"}`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -247,6 +243,9 @@ func TestSetupForgejoAdminCreate401HidesToken(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/admin/users":
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"message":"access token does not exist [sha: admin-tok]\ntask with token \"admin-tok\": resource does not exist"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/version":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"version":"11.0.4"}`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -279,6 +278,9 @@ func TestSetupForgejoNon401KeepsCause(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/users/koto/tokens":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte(`{"message":"boom"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/version":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"version":"11.0.4"}`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -292,6 +294,75 @@ func TestSetupForgejoNon401KeepsCause(t *testing.T) {
 	}
 	if got := err.Error(); !strings.Contains(got, "boom") {
 		t.Errorf("非 401 のエラーが包まれていない: %q", got)
+	}
+}
+
+// パスワードを間違えると、NewClient のバージョン確認（GET /version）が 401 を返し、
+// Forgejo はそのメッセージに入力したパスワードをそのまま含める（#25 の実機再現）。
+// setupForgejo のエラーメッセージにパスワードが漏れないことを固定化する。
+func TestSetupForgejoNewClientBasicAuth401HidesPassword(t *testing.T) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/version":
+			if strings.HasPrefix(r.Header.Get("Authorization"), "Basic ") {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"message":"user's password is invalid [uid: 1, name: ledyba]\naccess token does not exist [sha: s3cret-pass]\ntask with token \"s3cret-pass\": resource does not exist"}`))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"version":"11.0.4"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/koto":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":1,"login":"koto"}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}
+	c := setupForgejoTestEnv(t, handler)
+
+	err := setupForgejo(noopCmd(t), c)
+	if err == nil {
+		t.Fatal("setupForgejo() = nil, want error")
+	}
+	got := err.Error()
+	if strings.Contains(got, "s3cret-pass") {
+		t.Errorf("エラーメッセージにパスワードが漏れた: %q", got)
+	}
+	for _, want := range []string{"token を発行できない", "NARIKIRI_ADMIN_LOGIN", "NARIKIRI_ADMIN_PASSWORD"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("エラーメッセージ %q に %q が無い", got, want)
+		}
+	}
+}
+
+// admin の token が無効なときも、NewClient のバージョン確認の 401 メッセージに
+// token が含まれて漏れる（#25）。漏れないことを固定化する。
+func TestSetupForgejoAdminNewClient401HidesToken(t *testing.T) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/version":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"access token does not exist [sha: admin-tok]\ntask with token \"admin-tok\": resource does not exist"}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}
+	c := setupForgejoTestEnv(t, handler)
+
+	err := setupForgejo(noopCmd(t), c)
+	if err == nil {
+		t.Fatal("setupForgejo() = nil, want error")
+	}
+	got := err.Error()
+	if strings.Contains(got, "admin-tok") {
+		t.Errorf("エラーメッセージに token が漏れた: %q", got)
+	}
+	for _, want := range []string{"Forgejo に接続できないか", "NARIKIRI_ADMIN_TOKEN"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("エラーメッセージ %q に %q が無い", got, want)
+		}
 	}
 }
 
