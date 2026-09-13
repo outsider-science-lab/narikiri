@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,7 +211,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 		if fullName == "" {
 			fullName = login
 		}
-		user, _, err = admin.AdminCreateUser(forgejo.CreateUserOption{
+		user, resp, err := admin.AdminCreateUser(forgejo.CreateUserOption{
 			Username:           login,
 			FullName:           fullName,
 			Email:              setupEmail,
@@ -218,6 +219,11 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 			MustChangePassword: &mustChange,
 		})
 		if err != nil {
+			// 401 のエラーメッセージには送った token がそのまま含まれる（#25）ので、
+			// SDK の生メッセージは出さない。
+			if resp.StatusCode == http.StatusUnauthorized {
+				return fmt.Errorf("bot アカウントを作れない（%s の token が無効）", adminTokenEnv)
+			}
 			return fmt.Errorf("bot アカウントを作れない（%s に write:admin スコープの token を入れる）: %w", adminTokenEnv, err)
 		}
 		fmt.Fprintf(out, "bot アカウントを作ったでケロ🐸: %s (id=%d)\n", user.UserName, user.ID)
@@ -240,7 +246,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 	if err != nil {
 		return err
 	}
-	token, _, err := asBot.CreateAccessToken(login, forgejo.CreateAccessTokenOption{
+	token, resp, err := asBot.CreateAccessToken(login, forgejo.CreateAccessTokenOption{
 		Name: "narikiri",
 		Scopes: []forgejo.AccessTokenScope{
 			forgejo.AccessTokenScopeRepositoryWrite,
@@ -249,6 +255,11 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 		},
 	})
 	if err != nil {
+		// 401 のエラーメッセージには Basic 認証へ渡したパスワードがそのまま
+		// 含まれる（#25）ので、SDK の生メッセージは出さない。
+		if resp.StatusCode == http.StatusUnauthorized {
+			return fmt.Errorf("token を発行できない（%s か %s が間違っている可能性がある）", adminLoginEnv, adminPasswordEnv)
+		}
 		return fmt.Errorf("token を発行できない: %w", err)
 	}
 
