@@ -6,8 +6,9 @@
 #   例: scripts/release.sh v1.2.3 /path/to/notes-body.md
 #
 # 前提: 対象タグの commit を checkout 済みであること（tag 作成・push は行わない）。
-# 呼び出し側が FGJ_TOKEN を環境変数として渡す前提で、有無の分岐はここでは行わない
-# （無ければ curl 呼び出しがそのまま失敗する）。
+# リリース作成（fgj release create）は API への書き込みなので FGJ_TOKEN が要る。
+# 呼び出し側が渡す前提で、有無の分岐はここでは行わない（無ければ fgj release create が
+# そのまま失敗する）。リリース資産の配布・ダウンロードは無認証で取得できる。
 set -euo pipefail
 
 MODULE="github.com/outsider-science-lab/narikiri"
@@ -145,11 +146,11 @@ if [[ "$REMOTE_TAG_COMMIT" != "$TAG_COMMIT" ]]; then
 fi
 
 # 少なくとも1資産（linux/amd64 のバイナリ）を実際にダウンロードしてハッシュを照合する。
-# 配布 URL へのアクセスには認証ヘッダが必須（トークンの値は任意）。FGJ_TOKEN をそのまま使う。
+# リリース配布は無認証で取得できる。
 VERIFY_ASSET="narikiri-${V}-linux-amd64"
 VERIFY_URL="https://code.ledyba.org/${REPO}/releases/download/${V}/${VERIFY_ASSET}"
 VERIFY_TMP="$(mktemp)"
-curl -sSL -H "Authorization: token ${FGJ_TOKEN}" -o "$VERIFY_TMP" "$VERIFY_URL"
+curl -sSL -o "$VERIFY_TMP" "$VERIFY_URL"
 
 LOCAL_HASH="$(sha256sum "$OUT/$VERIFY_ASSET" | cut -d' ' -f1)"
 DOWNLOADED_HASH="$(sha256sum "$VERIFY_TMP" | cut -d' ' -f1)"

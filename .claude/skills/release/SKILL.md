@@ -47,9 +47,6 @@ narikiri run sakurai-koto -- git push origin $V
 
 ## 3. リリース本文を用意して `scripts/release.sh` を実行する
 
-`code.ledyba.org` は Anubis の後ろにあり、`Authorization` ヘッダの無いリクエストは弾かれる
-（トークンの値は任意）。
-
 リリース本文はタグに書いたメッセージ本文をたたき台にする:
 
 ```bash
@@ -65,10 +62,9 @@ timeout 60 fgj api /repos/outsider-science-lab/narikiri/releases/tags/vA.B.C 2>&
 
 これらをたたき台に、次を含む本文ファイルを用意する:
 
-- **Linux/macOS の入れ方**（`curl -f -H "Authorization: token <任意のトークン>"` でダウンロード →
+- **Linux/macOS の入れ方**（`curl -f` でダウンロード →
   `sha256sum --ignore-missing -c` で照合 → `install`）
-- **Windows (PowerShell) の入れ方**（`Invoke-WebRequest -Headers @{ Authorization = "token <任意のトークン>" }`
-  でダウンロード → `Get-FileHash` で照合 →
+- **Windows (PowerShell) の入れ方**（`Invoke-WebRequest` でダウンロード → `Get-FileHash` で照合 →
   `%LOCALAPPDATA%\Programs\narikiri` に配置）。windows バイナリを含めない回はこの節ごと省く。
 - **ソースから入れる場合**: `go install <モジュールパス>@<version>` は使えない。SSH（ポート 2222）で
   クローンしてから `go install .` する。
@@ -84,7 +80,8 @@ scripts/release.sh "$V" <本文ファイル>
 対象タグの commit を checkout した状態（`git rev-parse "$V^{commit}"` が `HEAD` と一致する状態）で、
 作業ツリーがクリーンな状態から実行する。ビルド内容・検証内容は `scripts/release.sh` 自体のコメントを参照。
 
-`FGJ_TOKEN` が要るので、`narikiri run sakurai-koto -- scripts/release.sh "$V" <本文ファイル>` のように
+`fgj release create` は API への書き込みなのでトークンが要る。
+`narikiri run sakurai-koto -- scripts/release.sh "$V" <本文ファイル>` のように
 ラッパー経由で実行するか、CI で `FGJ_TOKEN` を secret として設定してから呼び出す。
 
 `GOOS=windows` はコンパイルが通るだけでは実機動作の保証にならない
