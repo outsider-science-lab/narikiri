@@ -144,7 +144,7 @@ if [[ "$REMOTE_TAG_COMMIT" != "$TAG_COMMIT" ]]; then
 fi
 
 # 少なくとも1資産（linux/amd64 のバイナリ）を実際にダウンロードしてハッシュを照合する。
-# アップロードと同じ資格情報を使ってダウンロードする。
+# 配布 URL へのアクセスには認証ヘッダが必須（トークンの値は任意）。FGJ_TOKEN をそのまま使う。
 VERIFY_ASSET="narikiri-${V}-linux-amd64"
 VERIFY_URL="https://code.ledyba.org/${REPO}/releases/download/${V}/${VERIFY_ASSET}"
 VERIFY_TMP="$(mktemp)"
