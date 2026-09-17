@@ -72,6 +72,7 @@ build linux   arm64 ""
 build darwin  amd64 ""
 build darwin  arm64 ""
 build windows amd64 ".exe"
+build windows arm64 ".exe"
 
 # サブシェルで OUT に cd してから sha256sum することで、SHA256SUMS の中身をパス無しの
 # ファイル名だけにする（`sha256sum -c` はカレントディレクトリ基準で照合するため）。

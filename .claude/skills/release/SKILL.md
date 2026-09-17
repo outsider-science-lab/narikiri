@@ -86,3 +86,7 @@ scripts/release.sh "$V" <本文ファイル>
 
 `FGJ_TOKEN` が要るので、`narikiri run sakurai-koto -- scripts/release.sh "$V" <本文ファイル>` のように
 ラッパー経由で実行するか、CI で `FGJ_TOKEN` を secret として設定してから呼び出す。
+
+`GOOS=windows` はコンパイルが通るだけでは実機動作の保証にならない
+（`cmd/run_windows.go` が実際に子プロセス起動へ分岐していることは `go vet` 止まりでは検出できない）。
+Windows 対応そのものへの変更が入った回は、実機か CI での動作確認を別途挟む。
