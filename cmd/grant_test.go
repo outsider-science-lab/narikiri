@@ -7,7 +7,7 @@ import (
 )
 
 // grant は fgj api に処理を委譲する。scheme はホストごとの api_protocol を fgj が
-// 自分で解決するので、narikiri 側では --hostname を渡すだけでよい（#20）。
+// 自分で解決するので、narikiri 側では --hostname を渡すだけでよい（https://code.ledyba.org/outsider-science-lab/narikiri/issues/20）。
 //
 // FGJ_TOKEN は fgj の config.yaml に保存された token より優先されるので、
 // grant の挙動は呼び出し元の環境に何が残っていようと NARIKIRI_ADMIN_TOKEN の
