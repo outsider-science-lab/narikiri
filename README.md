@@ -20,7 +20,7 @@ narikiri run sakurai-koto -- fgj pr create
 |---|---|
 | GitHub App を設定したホスト | `GH_TOKEN`（installation access token）+ bot 名義 |
 | Forgejo を設定したホスト | `FGJ_TOKEN` / `FGJ_HOST`（bot の PAT）+ bot 名義 |
-| 上記以外・`owner/repo` の形にならない SSH パス | コミット名義のみ（`fallback_identity`） |
+| origin が無い・`owner/repo` の形にならない URL（SSH のパスなど） | コミット名義のみ（`fallback_identity`） |
 
 フォージ上のリポジトリなのに**そのホストの設定を持っていない場合はエラーで止まる**。
 黙って通すと `gh` / `fgj` が自分の設定ファイルにある人間のトークンへフォールバックし、

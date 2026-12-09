@@ -2,6 +2,7 @@
 package remote
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -20,6 +21,9 @@ func (t Target) IsForge() bool { return t.Host != "" && t.Owner != "" }
 
 // FromGit は dir（空ならカレントディレクトリ）の origin URL を読んで解析する。
 // linked worktree や submodule の中でも、git 自身がそこの設定を解決するので追加の処理は要らない。
+//
+// origin が無いリポジトリ（git init しただけ、など）は「フォージ無し」として空の Target を返す。
+// git リポジトリの外ではエラーにする。
 func FromGit(dir string) (Target, string, error) {
 	args := []string{}
 	if dir != "" {
@@ -28,6 +32,12 @@ func FromGit(dir string) (Target, string, error) {
 	args = append(args, "remote", "get-url", "origin")
 
 	out, err := exec.Command("git", args...).Output()
+	// git remote get-url は、その名前の remote が無いと終了コード 2 を返す（git-remote(1)）。
+	// リポジトリの外では 128 なので区別できる。
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 2 {
+		return Target{}, "", nil
+	}
 	if err != nil {
 		return Target{}, "", fmt.Errorf("origin の URL を読めない（git リポジトリの中で実行しているか、--repo / --host を渡す）: %w", err)
 	}
