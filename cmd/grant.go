@@ -49,7 +49,7 @@ GitHub では App のインストールがこれに相当するので、この�
 //
 // forgejo-sdk で直接 API を叩くと、クライアントに渡す base URL の scheme をこちらで
 // 決め打つ必要がある（以前は https 固定で、http でしか提供されないホストが使えなかった。
-// #20）。fgj は ~/.config/fgj/config.yaml のホストごとの api_protocol を自分で解決する
+// https://code.ledyba.org/outsider-science-lab/narikiri/issues/20）。fgj は ~/.config/fgj/config.yaml のホストごとの api_protocol を自分で解決する
 // ので、scheme の決め打ちが要らなくなる。
 //
 // AddCollaborator は forgejo 側で冪等（既にいる collaborator に対して呼んでも 204 で

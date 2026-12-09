@@ -168,7 +168,7 @@ func setupGitHub(cmd *cobra.Command, c *config.Character) error {
 //
 // GET /users/{username} は公開エンドポイントで、App の JWT はむしろ弾かれる
 // （401 Bad credentials）。JWT が使えるのは /app 系のエンドポイントだけで、
-// permission の乗る先が installation 単位のため App 自身の JWT には無い（#4）。
+// permission の乗る先が installation 単位のため App 自身の JWT には無い（https://code.ledyba.org/outsider-science-lab/narikiri/issues/4）。
 // なので cl には未認証のクライアントを渡す。
 func fetchBotUserID(ctx context.Context, cl *github.Client, slug string) (int64, error) {
 	bot, _, err := cl.Users.Get(ctx, slug+"[bot]")
@@ -195,7 +195,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 	admin, err := forgejo.NewClient(base, forgejo.SetToken(adminToken))
 	if err != nil {
 		// NewClient は生成時にバージョン確認で GET /version を叩く。token が無効だと
-		// Forgejo は 401 のメッセージに token をそのまま含めて返す（#25）ので、
+		// Forgejo は 401 のメッセージに token をそのまま含めて返す（https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので、
 		// SDK の生メッセージは出さない。
 		return fmt.Errorf("Forgejo に接続できないか、%s の token が無効", adminTokenEnv)
 	}
@@ -222,7 +222,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 			MustChangePassword: &mustChange,
 		})
 		if err != nil {
-			// 401 のエラーメッセージには送った token がそのまま含まれる（#25）ので、
+			// 401 のエラーメッセージには送った token がそのまま含まれる（https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので、
 			// SDK の生メッセージは出さない。
 			if resp != nil && resp.StatusCode == http.StatusUnauthorized {
 				return fmt.Errorf("bot アカウントを作れない（%s の token が無効）", adminTokenEnv)
@@ -249,7 +249,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 	if err != nil {
 		// NewClient のバージョン確認の GET /version にも Basic 認証ヘッダーが付く。
 		// パスワードが違うと Forgejo は 401 のメッセージに入力値をそのまま含めて返す
-		// （#25）ので、SDK の生メッセージは出さない。上の admin クライアントが同じ
+		// （https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので、SDK の生メッセージは出さない。上の admin クライアントが同じ
 		// base で既に通っているので、ここで失敗するのは認証が原因。
 		return fmt.Errorf("token を発行できない（%s か %s が間違っている可能性がある）", adminLoginEnv, adminPasswordEnv)
 	}
@@ -263,7 +263,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 	})
 	if err != nil {
 		// 401 のエラーメッセージには Basic 認証へ渡したパスワードがそのまま
-		// 含まれる（#25）ので、SDK の生メッセージは出さない。
+		// 含まれる（https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので、SDK の生メッセージは出さない。
 		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
 			return fmt.Errorf("token を発行できない（%s か %s が間違っている可能性がある）", adminLoginEnv, adminPasswordEnv)
 		}
@@ -315,7 +315,7 @@ func humanToken(host string) (string, error) {
 
 // adminPasswordEnv は、bot 名義のトークン発行専用に admin の実パスワードを渡す環境変数。
 //
-// Forgejo は v11.0.4 (forgejo/forgejo#9070) で POST /users/{name}/tokens の認証を強化し、
+// Forgejo は v11.0.4 (https://codeberg.org/forgejo/forgejo/issues/9070) で POST /users/{name}/tokens の認証を強化し、
 // 実パスワードでの Basic 認証以外（既存の個人アクセストークンなど）を拒否するようになった。
 // write:admin スコープの token をどれだけ強くしてもこの呼び出しだけは通らないため、
 // ここだけ admin の実パスワードが要る。

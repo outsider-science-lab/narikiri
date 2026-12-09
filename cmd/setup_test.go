@@ -55,7 +55,7 @@ func TestSetupFallback(t *testing.T) {
 	}
 }
 
-// GET /users/{username} は公開エンドポイントで、App の JWT を付けるとむしろ 401 になる（#4）。
+// GET /users/{username} は公開エンドポイントで、App の JWT を付けるとむしろ 401 になる（https://code.ledyba.org/outsider-science-lab/narikiri/issues/4）。
 // fetchBotUserID が Authorization ヘッダーを付けずに叩くことを固定化する。
 func TestFetchBotUserID(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +197,7 @@ func setupForgejoTestEnv(t *testing.T, handler http.HandlerFunc) *config.Charact
 }
 
 // CreateAccessToken が 401 を返したとき、Forgejo がエラーメッセージに含めて返す
-// パスワードがそのまま出力されないことを固定化する（#25）。
+// パスワードがそのまま出力されないことを固定化する（https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）。
 func TestSetupForgejoToken401HidesPassword(t *testing.T) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -233,7 +233,7 @@ func TestSetupForgejoToken401HidesPassword(t *testing.T) {
 }
 
 // AdminCreateUser が 401 を返したとき、エラーメッセージに admin token が漏れないことを
-// 固定化する（#25）。
+// 固定化する（https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）。
 func TestSetupForgejoAdminCreate401HidesToken(t *testing.T) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -298,7 +298,7 @@ func TestSetupForgejoNon401KeepsCause(t *testing.T) {
 }
 
 // パスワードを間違えると、NewClient のバージョン確認（GET /version）が 401 を返し、
-// Forgejo はそのメッセージに入力したパスワードをそのまま含める（#25 の実機再現）。
+// Forgejo はそのメッセージに入力したパスワードをそのまま含める（https://code.ledyba.org/outsider-science-lab/narikiri/issues/25 の実機再現）。
 // setupForgejo のエラーメッセージにパスワードが漏れないことを固定化する。
 func TestSetupForgejoNewClientBasicAuth401HidesPassword(t *testing.T) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
@@ -337,7 +337,7 @@ func TestSetupForgejoNewClientBasicAuth401HidesPassword(t *testing.T) {
 }
 
 // admin の token が無効なときも、NewClient のバージョン確認の 401 メッセージに
-// token が含まれて漏れる（#25）。漏れないことを固定化する。
+// token が含まれて漏れる（https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）。漏れないことを固定化する。
 func TestSetupForgejoAdminNewClient401HidesToken(t *testing.T) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		switch {
