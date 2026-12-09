@@ -1,6 +1,8 @@
 package remote
 
 import (
+	"errors"
+	"os"
 	"os/exec"
 	"testing"
 )
@@ -46,27 +48,60 @@ func TestIsForge(t *testing.T) {
 	}
 }
 
-func TestFromGitWithoutOrigin(t *testing.T) {
-	dir := t.TempDir()
-	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v: %s", err, out)
-	}
+// isolateGit は、ユーザーやシステムの git 設定がテストに混ざらないようにする。
+func isolateGit(t *testing.T) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+}
 
-	// origin が無いのは「フォージ無し」と同じ扱い。名義だけ付けて実行できるようにする。
+func gitInit(t *testing.T, remotes ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	cmds := [][]string{{"init", "-q"}}
+	for _, r := range remotes {
+		cmds = append(cmds, []string{"remote", "add", r, "https://github.com/owner/repo.git"})
+	}
+	for _, args := range cmds {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	return dir
+}
+
+func TestFromGitWithoutRemotes(t *testing.T) {
+	isolateGit(t)
+	dir := gitInit(t)
+
+	// remote が1つも無いのは「フォージ無し」と同じ扱い。名義だけ付けて実行できるようにする。
 	got, url, err := FromGit(dir)
 	if err != nil {
-		t.Fatalf("origin が無いリポジトリでエラーにしてはいけない: %v", err)
+		t.Fatalf("remote が無いリポジトリでエラーにしてはいけない: %v", err)
 	}
 	if got != (Target{}) || url != "" {
 		t.Errorf("FromGit = %+v, %q, want 空", got, url)
 	}
 }
 
+func TestFromGitWithOtherRemoteOnly(t *testing.T) {
+	isolateGit(t)
+	dir := gitInit(t, "upstream")
+
+	// gh は upstream からも宛先を拾うので、フォージ無しとして通してはいけない。
+	if got, _, err := FromGit(dir); err == nil {
+		t.Errorf("origin が無く upstream があるリポジトリではエラーにするべき: got %+v", got)
+	}
+}
+
 func TestFromGitOutsideRepository(t *testing.T) {
+	isolateGit(t)
 	// git リポジトリの外では、宛先を決めようがないのでエラーにする。
 	dir := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", dir)
-	if _, _, err := FromGit(dir); err == nil {
-		t.Error("git リポジトリの外ではエラーにするべき")
+	_, _, err := FromGit(dir)
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 128 {
+		t.Errorf("git リポジトリの外では終了コード 128 のエラーにするべき: %v", err)
 	}
 }

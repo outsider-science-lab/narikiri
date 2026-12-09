@@ -22,20 +22,31 @@ func (t Target) IsForge() bool { return t.Host != "" && t.Owner != "" }
 // FromGit は dir（空ならカレントディレクトリ）の origin URL を読んで解析する。
 // linked worktree や submodule の中でも、git 自身がそこの設定を解決するので追加の処理は要らない。
 //
-// origin が無いリポジトリ（git init しただけ、など）は「フォージ無し」として空の Target を返す。
-// git リポジトリの外ではエラーにする。
+// remote が1つも無いリポジトリ（git init しただけ、など）は「フォージ無し」として空の Target を返す。
+// origin は無いが他の remote があるリポジトリと、git リポジトリの外ではエラーにする。
+// gh は origin 以外の remote（upstream など）からも宛先を拾うので、そこでフォージ無しとして
+// トークンを注入せずに通すと、gh が人間のトークンを使ってしまう。
 func FromGit(dir string) (Target, string, error) {
-	args := []string{}
-	if dir != "" {
-		args = append(args, "-C", dir)
+	git := func(args ...string) ([]byte, error) {
+		if dir != "" {
+			args = append([]string{"-C", dir}, args...)
+		}
+		return exec.Command("git", args...).Output()
 	}
-	args = append(args, "remote", "get-url", "origin")
 
-	out, err := exec.Command("git", args...).Output()
+	out, err := git("remote", "get-url", "origin")
 	// git remote get-url は、その名前の remote が無いと終了コード 2 を返す（git-remote(1)）。
 	// リポジトリの外では 128 なので区別できる。
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 2 {
+		remotes, err := git("remote")
+		if err != nil {
+			return Target{}, "", fmt.Errorf("remote の一覧を読めない: %w", err)
+		}
+		if names := strings.Fields(string(remotes)); len(names) > 0 {
+			return Target{}, "", fmt.Errorf("origin が無く、他の remote（%s）がある。宛先を判定できないので --repo / --host を渡す",
+				strings.Join(names, ", "))
+		}
 		return Target{}, "", nil
 	}
 	if err != nil {
