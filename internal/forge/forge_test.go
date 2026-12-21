@@ -194,7 +194,8 @@ func TestEnvNeverLeavesTokenSlotEmpty(t *testing.T) {
 	}
 }
 
-// フォージ無しの宛先から HTTPS の remote に触っても、人間の credential.helper に落ちない。
+// フォージ無しの宛先から HTTPS の remote に触っても、人間の credential.helper や GIT_ASKPASS に
+// 落ちず、BlockedToken で認証しに行って失敗する。
 func TestEnvNoForgeDoesNotSendHumanCredential(t *testing.T) {
 	var mu sync.Mutex
 	var users []string
@@ -209,14 +210,19 @@ func TestEnvNoForgeDoesNotSendHumanCredential(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// 人間の資格情報が store に入っている状態を作る。
+	// 人間の資格情報が store に入っていて、GIT_ASKPASS も人間の資格情報を返す状態を作る。
 	dir := t.TempDir()
 	store := filepath.ToSlash(filepath.Join(dir, "credentials"))
-	human := strings.Replace(srv.URL, "http://", "http://human:secret@", 1)
+	human := strings.Replace(srv.URL, "http://", "http://human-store:secret@", 1)
 	gitconfig := filepath.Join(dir, "gitconfig")
 	if err := os.WriteFile(gitconfig, []byte("[credential]\n\thelper = store --file='"+store+"'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	askpass := filepath.Join(dir, "askpass.sh")
+	if err := os.WriteFile(askpass, []byte("#!/bin/sh\necho human-askpass\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_ASKPASS", filepath.ToSlash(askpass))
 	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_TERMINAL_PROMPT", "0")
@@ -244,9 +250,16 @@ func TestEnvNoForgeDoesNotSendHumanCredential(t *testing.T) {
 		return slices.Clone(users)
 	}
 
-	// 前提: ラッパー無しなら人間の資格情報が送られる。これが成り立たないと下の検査は空振りになる。
-	if got := lsRemote(nil); !slices.Contains(got, "human") {
-		t.Fatalf("前提が崩れている。人間の資格情報が送られていない: %v", got)
+	// 前提: ラッパー無しなら store の、helper をリセットしただけなら GIT_ASKPASS の資格情報が送られる。
+	// これが成り立たないと下の検査は空振りになる。
+	if got := lsRemote(nil); !slices.Contains(got, "human-store") {
+		t.Fatalf("前提が崩れている。store の資格情報が送られていない: %v", got)
+	}
+	resetOnly := map[string]string{
+		"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "",
+	}
+	if got := lsRemote(resetOnly); !slices.Contains(got, "human-askpass") {
+		t.Fatalf("前提が崩れている。GIT_ASKPASS の資格情報が送られていない: %v", got)
 	}
 
 	cache, err := tokencache.New()
@@ -257,8 +270,10 @@ func TestEnvNoForgeDoesNotSendHumanCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := lsRemote(env); slices.Contains(got, "human") {
-		t.Errorf("人間の資格情報が送られた: %v", got)
+	// 送られたものが BlockedToken だけであることを見る。「人間のものが無い」だけだと、
+	// git が認証より前に失敗しても通ってしまう。
+	if got := lsRemote(env); !slices.Equal(got, []string{BlockedToken}) {
+		t.Errorf("送られた資格情報の username = %v, want [%s]", got, BlockedToken)
 	}
 }
 

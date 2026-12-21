@@ -32,8 +32,11 @@ bot のつもりの操作が人間の名義で残ってしまうため。
 
 フォージ無しのリポジトリで `gh` / `fgj` を呼んだときや、GitHub のリポジトリの中から `fgj` を
 呼んだときは、認証エラーになる。宛先を `--repo` と `--host` で渡せば、その宛先のトークンで実行できる。
-`ssh` の remote への push は対象外で、手元の SSH 鍵がそのまま使われる
-（[#2](https://code.ledyba.org/outsider-science-lab/narikiri/issues/2)）。
+
+次の認証は塞がない。手元の設定がそのまま使われる。
+
+- `ssh` の remote で使う SSH 鍵（[#2](https://code.ledyba.org/outsider-science-lab/narikiri/issues/2)）
+- `~/.netrc`、URL に埋め込んだ資格情報（`url.<base>.insteadOf` で書き換わる場合も含む）、`http.<url>.extraHeader`
 
 GitHub App のインストール ID は設定に持たない。`owner` から実行時に引くので、
 App を新しい org に入れても設定を触らずにそこで動く。
