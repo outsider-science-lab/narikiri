@@ -29,6 +29,8 @@ narikiri run sakurai-koto -- fgj pr create
 このときは `ssh` の接続も止める。空けておくと、人間の SSH 鍵で push が通ってしまうため。
 
 `git` に `-C`・`--git-dir`・`--work-tree` を渡したときは、それが指すリポジトリの `origin` で判定する。
+git リポジトリの外と、`origin` が無くほかの remote だけがあるリポジトリでは、宛先を決められないので止まる。
+`--repo` と `--host` を渡せば実行できる。
 
 使えるトークンが無い枠（`GH_TOKEN` / `GH_ENTERPRISE_TOKEN` / `FGJ_TOKEN`）には、無効な値
 `narikiri-blocked` を入れる。git の `credential.helper` も同じ値を返す。
@@ -38,8 +40,8 @@ bot のつもりの操作が人間の名義で残ってしまうため。
 フォージ無しのリポジトリで `gh` / `fgj` を呼んだときや、GitHub のリポジトリの中から `fgj` を
 呼んだときは、認証エラーになる。宛先を `--repo` と `--host` で渡せば、その宛先のトークンで実行できる。
 
-`fgj` に別のホストを指定しても、bot のトークンはそこへ送らない。`--hostname` と `-R HOST/OWNER/REPO` が
-宛先とずれていたら実行前に止め、環境変数 `FGJ_HOSTNAME` は宛先のホストで上書きする。
+bot のトークンを別のホストへ送らないよう、`fgj` の `--hostname`、`-R HOST/OWNER/REPO`、`fgj api` に渡した URL の
+ホストが宛先とずれていたら、実行前に止める。環境変数 `FGJ_HOSTNAME` は宛先のホストで上書きする。
 
 次の認証は塞がない。手元の設定がそのまま使われる。
 

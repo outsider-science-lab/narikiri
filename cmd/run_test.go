@@ -36,6 +36,18 @@ func TestCheckHostMismatch(t *testing.T) {
 			[]string{"fgj", "pr", "list", "-Rgit.example.com/owner/repo"}, true},
 		{"--repo= でも止める", "code.ledyba.org",
 			[]string{"fgj", "pr", "list", "--repo=git.example.com/owner/repo"}, true},
+		{"= でつなげた -R でも止める", "code.ledyba.org",
+			[]string{"fgj", "pr", "list", "-R=git.example.com/owner/repo"}, true},
+		{"ほかの短いオプションとまとめた -R でも止める", "code.ledyba.org",
+			[]string{"fgj", "pr", "close", "1", "-dR", "git.example.com/owner/repo"}, true},
+		{"fgj api に別のホストの URL を渡したら止める", "code.ledyba.org",
+			[]string{"fgj", "api", "-X", "GET", "https://git.example.com/api/v1/user"}, true},
+		{"ポートが違えば別のサーバーなので止める", "code.ledyba.org",
+			[]string{"fgj", "api", "http://code.ledyba.org:8080/api/v1/user"}, true},
+		{"fgj api でも宛先のホストの URL なら通す", "code.ledyba.org",
+			[]string{"fgj", "api", "https://code.ledyba.org/api/v1/user"}, false},
+		{"api 以外の URL は宛先ではない", "code.ledyba.org",
+			[]string{"fgj", "issue", "create", "-t", "https://git.example.com/owner/repo"}, false},
 		{"-R のホストが一致していれば通す", "code.ledyba.org",
 			[]string{"fgj", "pr", "list", "-R", "code.ledyba.org/owner/repo"}, false},
 		{"-R にホストが無ければ通す", "code.ledyba.org",
@@ -79,6 +91,8 @@ func TestGitLocation(t *testing.T) {
 		{"git -C a -C b status", "-C a -C b"}, // 重ねて書くと、git は前の -C からの相対パスとして読む
 		{"git --git-dir a/.git --work-tree=a status", "--git-dir a/.git --work-tree=a"},
 		{"git --git-dir=a/.git log", "--git-dir=a/.git"},
+		{"git --work-tree a status", "--work-tree a"},
+		{"git --bare -C a log", "--bare -C a"}, // --bare は、書いた時点の場所をリポジトリとして固定する
 		{"/usr/bin/git -C a status", "-C a"},
 		{"git.exe -C a status", "-C a"},
 
@@ -163,6 +177,34 @@ func TestRunEnvFollowsGitLocation(t *testing.T) {
 					env["GIT_COMMITTER_EMAIL"], env["NARIKIRI_TOKEN"], tt.wantEmail, tt.wantToken)
 			}
 		})
+	}
+}
+
+// トークンのある宛先では、別のホストを指したコマンドを実行前に止める。
+func TestRunEnvStopsHostMismatch(t *testing.T) {
+	writeRunConfig(t)
+	t.Chdir(initRepo(t, "https://code.ledyba.org/owner/repo.git"))
+
+	env, err := runEnv("koto", []string{"fgj", "pr", "list", "--hostname", "example.invalid"}, &bytes.Buffer{})
+	if err == nil || env != nil {
+		t.Errorf("別のホストへトークンを送るコマンドを止めていない: err = %v, env の有無 = %t", err, env != nil)
+	}
+}
+
+// --repo だけを渡したとき、足りないホストは git -C が指した先の origin で補う。
+func TestRunEnvRepoFlagFollowsGitLocation(t *testing.T) {
+	writeRunConfig(t)
+	there := initRepo(t, "https://code.ledyba.org/owner/repo.git")
+	t.Chdir(initRepo(t, "https://git.example.com/owner/repo.git"))
+	flagRepo = "owner/other"
+	t.Cleanup(func() { flagRepo = "" })
+
+	env, err := runEnv("koto", []string{"git", "-C", there, "status"}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env["FGJ_HOST"] != "code.ledyba.org" {
+		t.Errorf("FGJ_HOST = %q, want code.ledyba.org", env["FGJ_HOST"])
 	}
 }
 

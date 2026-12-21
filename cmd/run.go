@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -91,7 +93,7 @@ func gitLocation(argv []string) []string {
 			}
 			i++
 			opts = append(opts, a, argv[i])
-		case strings.HasPrefix(a, "--git-dir=") || strings.HasPrefix(a, "--work-tree="):
+		case a == "--bare" || strings.HasPrefix(a, "--git-dir=") || strings.HasPrefix(a, "--work-tree="):
 			opts = append(opts, a)
 		case a == "-c" || a == "--namespace" || a == "--config-env" || a == "--attr-source" || a == "--super-prefix":
 			i++ // 値を取るが、リポジトリの場所には関わらない
@@ -121,7 +123,7 @@ func mergeEnv(environ []string, env map[string]string) []string {
 }
 
 // checkHostMismatch は、実行するコマンド自身が別のホストを指していないか見る。
-// 見るのは --hostname と、fgj の -R / --repo に書いた HOST/OWNER/REPO のホスト。
+// 見るのは --hostname と、fgj の -R / --repo に書いた HOST/OWNER/REPO、fgj api に渡した URL。
 //
 // GH_TOKEN / FGJ_TOKEN にホスト名は入っていないので、gh / fgj が判定したホストと
 // ラッパーが判定したホストがずれると、**別サーバー宛にそのトークンを送ってしまう**。
@@ -133,8 +135,11 @@ func checkHostMismatch(resolved string, argv []string) error {
 	if resolved == "" {
 		return nil
 	}
-	// -R は git diff などでは別の意味になる。gh は GH_TOKEN を github.com 以外へ送らない。
+	// fgj だけを見る書き方がある。-R は git diff などでは別の意味になる。
+	// gh は、GH_TOKEN を github.com と ghe.com のサブドメインにしか送らない。
 	isFgj := commandName(argv) == "fgj"
+	// PR の本文などに書いた URL を宛先と取り違えないよう、URL は api のときだけ見る。
+	isFgjAPI := isFgj && slices.Contains(argv, "api")
 	for i, a := range argv {
 		next := ""
 		if i+1 < len(argv) {
@@ -148,10 +153,17 @@ func checkHostMismatch(resolved string, argv []string) error {
 			host = next
 		case isFgj && strings.HasPrefix(a, "--repo="):
 			host = repoHost(strings.TrimPrefix(a, "--repo="))
-		case isFgj && (a == "--repo" || a == "-R"):
+		case isFgj && a == "--repo":
 			host = repoHost(next)
-		case isFgj && strings.HasPrefix(a, "-R"):
-			host = repoHost(strings.TrimPrefix(strings.TrimPrefix(a, "-R"), "="))
+		case isFgj && shortRepoFlag.MatchString(a):
+			repo := shortRepoFlag.FindStringSubmatch(a)[1]
+			if repo == "" {
+				repo = next
+			}
+			host = repoHost(repo)
+		case isFgjAPI && (strings.HasPrefix(a, "https://") || strings.HasPrefix(a, "http://")):
+			_, rest, _ := strings.Cut(a, "://")
+			host, _, _ = strings.Cut(rest, "/")
 		}
 		if host != "" && host != resolved {
 			return fmt.Errorf(
@@ -163,6 +175,9 @@ func checkHostMismatch(resolved string, argv []string) error {
 	}
 	return nil
 }
+
+// shortRepoFlag は fgj の -R。-R<値>、-R=<値>、-dR のようにほかの短いオプションとまとめた形にも当たる。
+var shortRepoFlag = regexp.MustCompile(`^-[a-z]*R=?(.*)$`)
 
 // repoHost は [HOST/]OWNER/REPO の HOST を返す。書かれていなければ空。
 func repoHost(repo string) string {

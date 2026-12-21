@@ -365,16 +365,25 @@ func TestEnvLeavesSSHAlone(t *testing.T) {
 // App が入っていないのか、調べられなかっただけなのかで、利用者のすることが違う。
 func TestFindInstallationError(t *testing.T) {
 	tests := []struct {
-		status int
-		want   string
+		name            string
+		repo, org, user int // それぞれの問い合わせに返すステータス
+		want            string
 	}{
-		{http.StatusNotFound, "https://github.com/apps/koto/installations/new"},
-		{http.StatusInternalServerError, "調べられない"},
+		{"どれも無い", 404, 404, 404, "https://github.com/apps/koto/installations/new"},
+		{"どれも調べられない", 500, 500, 500, "調べられない"},
+		{"一部だけ調べられない", 502, 404, 404, "調べられない"},
 	}
 	for _, tt := range tests {
-		t.Run(http.StatusText(tt.status), func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(tt.status)
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasPrefix(r.URL.Path, "/repos/"):
+					w.WriteHeader(tt.repo)
+				case strings.HasPrefix(r.URL.Path, "/orgs/"):
+					w.WriteHeader(tt.org)
+				default:
+					w.WriteHeader(tt.user)
+				}
 			}))
 			defer srv.Close()
 			base := srv.URL + "/"
