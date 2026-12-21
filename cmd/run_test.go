@@ -1,6 +1,9 @@
 package cmd
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // GH_TOKEN / FGJ_TOKEN にホスト名は入っていないので、内側のコマンドが別ホストを
 // 指していると、そのトークンが別サーバーへ送られてしまう。実行前に止める。
@@ -30,5 +33,18 @@ func TestCheckHostMismatch(t *testing.T) {
 				t.Errorf("checkHostMismatch() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// 同じ名前が 2 つあると、Unix ではたいてい先のほう（親の環境 = 人間の側）が読まれる。
+// 注入する変数は、親にあったものを残さず置き換える。
+func TestMergeEnvReplacesParentValue(t *testing.T) {
+	parent := []string{"PATH=/bin", "GH_TOKEN=human", "GH_TOKEN_NOTE=keep", "EMPTY="}
+	got := mergeEnv(parent, map[string]string{"GH_TOKEN": "bot", "FGJ_TOKEN": "bot"})
+	slices.Sort(got)
+
+	want := []string{"EMPTY=", "FGJ_TOKEN=bot", "GH_TOKEN=bot", "GH_TOKEN_NOTE=keep", "PATH=/bin"}
+	if !slices.Equal(got, want) {
+		t.Errorf("mergeEnv() = %v, want %v", got, want)
 	}
 }

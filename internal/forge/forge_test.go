@@ -1,8 +1,16 @@
 package forge
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -135,31 +143,127 @@ func TestEnvForgejo(t *testing.T) {
 	}
 }
 
-func TestEnvNoForge(t *testing.T) {
+// 使えるトークンが無い枠も空けておかない。空いていると gh / fgj は設定ファイルにある
+// 人間のトークンを使い、bot のつもりの操作が人間の名義で残る。
+func TestEnvNeverLeavesTokenSlotEmpty(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	c := newTestCharacter(t)
 	cache, err := tokencache.New()
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	p := Resolve(c, remote.Parse("backup:/srv/git/outsider-science-lab/narikiri"))
-	env, err := p.Env(t.Context(), cache)
-	if err != nil {
+	// GitHub のトークンはキャッシュから出させて、発行のための通信をしない。
+	if err := cache.Put("koto", "github.com", "owner", "ghs-xxxx", time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 
-	for _, k := range []string{"GH_TOKEN", "FGJ_TOKEN", "NARIKIRI_TOKEN", "GIT_CONFIG_COUNT"} {
-		if _, ok := env[k]; ok {
-			t.Errorf("フォージ無しの origin で %s を立ててはいけない", k)
-		}
+	tests := []struct {
+		name     string
+		target   remote.Target
+		wantGH   string
+		wantFGJ  string
+		wantName string
+	}{
+		{"GitHub の中では fgj を塞ぐ", remote.Target{Host: "github.com", Owner: "owner", Repo: "repo"},
+			"ghs-xxxx", BlockedToken, "koto[bot]"},
+		{"Forgejo の中では gh を塞ぐ", remote.Target{Host: "code.ledyba.org", Owner: "owner", Repo: "repo"},
+			BlockedToken, "pat-xxxx", "koto"},
+		{"フォージ無しでは両方塞ぐ", remote.Parse("backup:/srv/git/outsider-science-lab/narikiri"),
+			BlockedToken, BlockedToken, "koto[bot]"},
+		{"remote が無くても両方塞ぐ", remote.Target{},
+			BlockedToken, BlockedToken, "koto[bot]"},
 	}
-	if env["GIT_AUTHOR_NAME"] != "koto[bot]" {
-		t.Errorf("GIT_AUTHOR_NAME = %q, want fallback_identity", env["GIT_AUTHOR_NAME"])
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env, err := Resolve(c, tt.target).Env(t.Context(), cache)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for k, want := range map[string]string{
+				"GH_TOKEN":            tt.wantGH,
+				"GH_ENTERPRISE_TOKEN": BlockedToken,
+				"FGJ_TOKEN":           tt.wantFGJ,
+				"GIT_AUTHOR_NAME":     tt.wantName,
+				"GIT_COMMITTER_NAME":  tt.wantName,
+			} {
+				if env[k] != want {
+					t.Errorf("%s = %q, want %q", k, env[k], want)
+				}
+			}
+		})
+	}
+}
+
+// フォージ無しの宛先から HTTPS の remote に触っても、人間の credential.helper に落ちない。
+func TestEnvNoForgeDoesNotSendHumanCredential(t *testing.T) {
+	var mu sync.Mutex
+	var users []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, _, ok := r.BasicAuth(); ok {
+			mu.Lock()
+			users = append(users, user)
+			mu.Unlock()
+		}
+		w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	// 人間の資格情報が store に入っている状態を作る。
+	dir := t.TempDir()
+	store := filepath.ToSlash(filepath.Join(dir, "credentials"))
+	human := strings.Replace(srv.URL, "http://", "http://human:secret@", 1)
+	gitconfig := filepath.Join(dir, "gitconfig")
+	if err := os.WriteFile(gitconfig, []byte("[credential]\n\thelper = store --file='"+store+"'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+
+	lsRemote := func(extra map[string]string) []string {
+		t.Helper()
+		mu.Lock()
+		users = nil
+		mu.Unlock()
+		// 認証エラーの後に git が store から資格情報を消すので、毎回書き直す。
+		if err := os.WriteFile(store, []byte(human+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c := exec.CommandContext(t.Context(), "git", "ls-remote", srv.URL+"/owner/repo.git")
+		c.Dir = dir // このリポジトリ自身の git 設定に左右されないようにする
+		c.Env = os.Environ()
+		for k, v := range extra {
+			c.Env = append(c.Env, k+"="+v)
+		}
+		if out, err := c.CombinedOutput(); err == nil {
+			t.Fatalf("401 なのに git が成功した: %s", out)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(users)
+	}
+
+	// 前提: ラッパー無しなら人間の資格情報が送られる。これが成り立たないと下の検査は空振りになる。
+	if got := lsRemote(nil); !slices.Contains(got, "human") {
+		t.Fatalf("前提が崩れている。人間の資格情報が送られていない: %v", got)
+	}
+
+	cache, err := tokencache.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := Resolve(newTestCharacter(t), remote.Target{}).Env(t.Context(), cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lsRemote(env); slices.Contains(got, "human") {
+		t.Errorf("人間の資格情報が送られた: %v", got)
 	}
 }
 
 // 設定を持たないフォージホストは、黙って通さずエラーにする。
-// 通すと gh / fgj が人間のトークンにフォールバックし、名義が静かに混ざる。
+// 通すと、何が足りないのか分からない認証エラーになる。
 func TestTokenUnconfiguredForgeHostFails(t *testing.T) {
 	c := newTestCharacter(t)
 	cache, err := tokencache.New()

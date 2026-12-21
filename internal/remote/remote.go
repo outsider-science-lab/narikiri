@@ -24,8 +24,8 @@ func (t Target) IsForge() bool { return t.Host != "" && t.Owner != "" }
 //
 // remote が1つも無いリポジトリ（git init しただけ、など）は「フォージ無し」として空の Target を返す。
 // origin は無いが他の remote があるリポジトリと、git リポジトリの外ではエラーにする。
-// gh は origin 以外の remote（upstream など）からも宛先を拾うので、そこでフォージ無しとして
-// トークンを注入せずに通すと、gh が人間のトークンを使ってしまう。
+// gh は origin 以外の remote（upstream など）からも宛先を拾うので、そこをフォージ無しとして
+// 通すと、宛先があるのに認証だけが塞がれた状態で gh が動いてしまう。
 func FromGit(dir string) (Target, string, error) {
 	git := func(args ...string) ([]byte, error) {
 		if dir != "" {

@@ -28,7 +28,8 @@ var rootCmd = &cobra.Command{
 コミット名義を、そのコマンドのプロセス限定で設定して実行する。
 
 宛先は origin の URL から判定し、ホストごとに GH_TOKEN / FGJ_TOKEN を
-使い分ける。フォージでない origin では名義だけを設定する。`,
+使い分ける。フォージでない origin では名義だけを設定する。
+使えるトークンが無い側の gh / fgj は、人間のトークンを使わないように塞ぐ。`,
 	Version:       version.String(),
 	SilenceUsage:  true,
 	SilenceErrors: true, // エラーは Execute で一度だけ出す
