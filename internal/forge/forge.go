@@ -10,6 +10,13 @@ import (
 	"github.com/outsider-science-lab/narikiri/internal/tokencache"
 )
 
+// BlockedToken は、使えるトークンが無い枠に入れる無効な値。
+//
+// 枠を空けておくと gh / fgj は自分の設定ファイルにある**人間の**トークンを使い、
+// bot のつもりの操作が人間の名義で残る。無効な値を入れておけば、触った時点で認証エラーになる。
+// サーバーやコマンドのエラー文にそのまま出ることがあるので、出どころの分かる文字列にしている。
+const BlockedToken = "narikiri-blocked"
+
 // Plan は「この宛先ではこう振る舞う」という決定。ネットワークには触っていない。
 // トークンの発行は Env / Token を呼んだときに初めて行う。
 type Plan struct {
@@ -27,7 +34,8 @@ func (p *Plan) Kind() config.Kind {
 	return p.Forge.Kind
 }
 
-// TokenEnv は、この宛先で立てる認証系の環境変数名。値は含まない。
+// TokenEnv は、この宛先で使えるトークンが入る環境変数名。値は含まない。
+// Env は、ここに無い枠も空けずに BlockedToken で埋める。
 func (p *Plan) TokenEnv() []string {
 	switch p.Kind() {
 	case config.KindGitHubApp:
@@ -56,9 +64,8 @@ func Resolve(c *config.Character, t remote.Target) *Plan {
 // Token はこの宛先の認証トークンを返す。
 //
 // 宛先がフォージなのにそのホストの設定を持っていない場合はエラーにする。
-// 黙って空を返すと gh / fgj は自分の設定ファイルにある**人間の**トークンへ
-// フォールバックし、bot のつもりで人間の名義で PR やコメントが作られる。
-// 名義が混ざったことに誰も気づけないので、通してはいけない。
+// 空を返しても Env が BlockedToken で塞ぐので人間のトークンは使われないが、
+// 何が足りないのか分からない認証エラーになる。足りない設定を名指しできるここで止める。
 func (p *Plan) Token(ctx context.Context, cache *tokencache.Cache) (string, error) {
 	switch p.Kind() {
 	case config.KindGitHubApp:
@@ -68,14 +75,14 @@ func (p *Plan) Token(ctx context.Context, cache *tokencache.Cache) (string, erro
 	}
 	if p.Target.IsForge() {
 		return "", fmt.Errorf(
-			"%s は %s の設定を持っていない。このまま実行すると gh / fgj が人間のトークンを使ってしまうので止める（`narikiri setup %s --host %s`）",
+			"%s は %s の設定を持っていない（`narikiri setup %s --host %s`）",
 			p.Character.Name, p.Target.Host, p.Character.Name, p.Target.Host)
 	}
 	return "", nil
 }
 
 // credentialUser は git の credential helper が返す username。
-// remote が HTTPS のときだけ使われる。
+// remote が HTTPS のときだけ使われる。トークンが無い宛先では BlockedToken と組になる。
 func (p *Plan) credentialUser() string {
 	switch p.Kind() {
 	case config.KindGitHubApp:
@@ -83,7 +90,7 @@ func (p *Plan) credentialUser() string {
 	case config.KindForgejo:
 		return p.Forge.Login
 	}
-	return ""
+	return BlockedToken
 }
 
 // Env はコマンドに注入する環境変数を組み立てる。必要ならトークンを発行する。
@@ -92,19 +99,22 @@ func (p *Plan) credentialUser() string {
 // このプロセス限定に閉じることで、同じリポジトリを人間や他のエージェントが
 // 同時に触っても名義と認証が混ざらない。
 func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache) (map[string]string, error) {
+	token, err := p.Token(ctx, cache)
+	if err != nil {
+		return nil, err
+	}
+
 	env := map[string]string{
 		"GIT_AUTHOR_NAME":     p.Identity.Name,
 		"GIT_AUTHOR_EMAIL":    p.Identity.Email,
 		"GIT_COMMITTER_NAME":  p.Identity.Name,
 		"GIT_COMMITTER_EMAIL": p.Identity.Email,
-	}
 
-	token, err := p.Token(ctx, cache)
-	if err != nil {
-		return nil, err
-	}
-	if token == "" {
-		return env, nil
+		// 使えるトークンがある枠は、この後で上書きする。
+		// GH_ENTERPRISE_TOKEN は、gh が github.com 以外のホストに対して読む。
+		"GH_TOKEN":            BlockedToken,
+		"GH_ENTERPRISE_TOKEN": BlockedToken,
+		"FGJ_TOKEN":           BlockedToken,
 	}
 
 	switch p.Kind() {
@@ -114,9 +124,14 @@ func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache) (map[string]str
 		env["FGJ_TOKEN"] = token
 		env["FGJ_HOST"] = p.Target.Host
 	}
+	if token == "" {
+		token = BlockedToken
+	}
 
 	// KEY_0 の空文字で既存の credential.helper 一覧をリセットし（人間の資格情報が
-	// 先に使われるのを防ぐ）、KEY_1 でトークンを返すヘルパーを登録する。
+	// 使われるのを防ぐ）、KEY_1 でトークンを返すヘルパーを登録する。
+	// トークンが無いときも登録するのは、ヘルパーが何も返さないと git が
+	// GIT_ASKPASS（エディタが人間の資格情報を返すことがある）に聞きに行くため。
 	// $NARIKIRI_TOKEN はシングルクォートのまま渡し、ヘルパー実行時に展開させる。
 	env["NARIKIRI_TOKEN"] = token
 	env["GIT_CONFIG_COUNT"] = "2"

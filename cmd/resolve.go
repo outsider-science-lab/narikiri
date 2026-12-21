@@ -34,7 +34,7 @@ var resolveCmd = &cobra.Command{
 
 		env := plan.TokenEnv()
 		if len(env) == 0 {
-			fmt.Fprintf(out, "env:        (認証は注入しない。名義だけ設定する)\n")
+			fmt.Fprintf(out, "env:        (使えるトークンは無い。名義だけ設定し、gh / fgj の認証は塞ぐ)\n")
 		} else {
 			fmt.Fprintf(out, "env:        %s\n", strings.Join(env, ", "))
 		}

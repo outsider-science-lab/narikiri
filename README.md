@@ -23,8 +23,20 @@ narikiri run sakurai-koto -- fgj pr create
 | remote が1つも無い・`owner/repo` の形にならない URL（SSH のパスなど） | コミット名義のみ（`fallback_identity`） |
 
 フォージ上のリポジトリなのに**そのホストの設定を持っていない場合はエラーで止まる**。
-黙って通すと `gh` / `fgj` が自分の設定ファイルにある人間のトークンへフォールバックし、
-bot のつもりで人間の名義で PR やコメントが作られてしまうため。
+そのまま実行しても認証エラーになるだけなので、足りない設定を先に知らせる。
+
+使えるトークンが無い枠（`GH_TOKEN` / `GH_ENTERPRISE_TOKEN` / `FGJ_TOKEN`）には、無効な値
+`narikiri-blocked` を入れる。git の `credential.helper` も同じ値を返す。
+空けておくと `gh` / `fgj` が自分の設定ファイルにある人間のトークンを使い、
+bot のつもりの操作が人間の名義で残ってしまうため。
+
+フォージ無しのリポジトリで `gh` / `fgj` を呼んだときや、GitHub のリポジトリの中から `fgj` を
+呼んだときは、認証エラーになる。宛先を `--repo` と `--host` で渡せば、その宛先のトークンで実行できる。
+
+次の認証は塞がない。手元の設定がそのまま使われる。
+
+- `ssh` の remote で使う SSH 鍵（[#2](https://code.ledyba.org/outsider-science-lab/narikiri/issues/2)）
+- `~/.netrc`、URL に埋め込んだ資格情報（`url.<base>.insteadOf` で書き換わる場合も含む）、`http.<url>.extraHeader`
 
 GitHub App のインストール ID は設定に持たない。`owner` から実行時に引くので、
 App を新しい org に入れても設定を触らずにそこで動く。
