@@ -75,7 +75,7 @@ func TestFromGitWithoutRemotes(t *testing.T) {
 	dir := gitInit(t)
 
 	// remote が1つも無いのは「フォージ無し」と同じ扱い。名義だけ付けて実行できるようにする。
-	got, url, err := FromGit(dir)
+	got, url, err := FromGit("-C", dir)
 	if err != nil {
 		t.Fatalf("remote が無いリポジトリでエラーにしてはいけない: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestFromGitWithOtherRemoteOnly(t *testing.T) {
 	dir := gitInit(t, "upstream")
 
 	// gh は upstream からも宛先を拾うので、フォージ無しとして通してはいけない。
-	if got, _, err := FromGit(dir); err == nil {
+	if got, _, err := FromGit("-C", dir); err == nil {
 		t.Errorf("origin が無く upstream があるリポジトリではエラーにするべき: got %+v", got)
 	}
 }
@@ -99,7 +99,7 @@ func TestFromGitOutsideRepository(t *testing.T) {
 	// git リポジトリの外では、宛先を決めようがないのでエラーにする。
 	dir := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", dir)
-	_, _, err := FromGit(dir)
+	_, _, err := FromGit("-C", dir)
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 128 {
 		t.Errorf("git リポジトリの外では終了コード 128 のエラーにするべき: %v", err)

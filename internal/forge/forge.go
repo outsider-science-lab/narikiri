@@ -17,6 +17,10 @@ import (
 // サーバーやコマンドのエラー文にそのまま出ることがあるので、出どころの分かる文字列にしている。
 const BlockedToken = "narikiri-blocked"
 
+// blockedSSHCommand は、ssh の代わりに git に呼ばせる、必ず失敗するコマンド。
+// git は後ろに ssh の引数を足して sh に渡すので、関数で受けて捨てる。
+const blockedSSHCommand = `f() { echo "narikiri: 使える認証が無いので ssh の接続を止めた" >&2; exit 1; }; f`
+
 // Plan は「この宛先ではこう振る舞う」という決定。ネットワークには触っていない。
 // トークンの発行は Env / Token を呼んだときに初めて行う。
 type Plan struct {
@@ -61,11 +65,9 @@ func Resolve(c *config.Character, t remote.Target) *Plan {
 	return p
 }
 
-// Token はこの宛先の認証トークンを返す。
+// Token はこの宛先の認証トークンを返す。宛先がフォージでなければ空を返す。
 //
-// 宛先がフォージなのにそのホストの設定を持っていない場合はエラーにする。
-// 空を返しても Env が BlockedToken で塞ぐので人間のトークンは使われないが、
-// 何が足りないのか分からない認証エラーになる。足りない設定を名指しできるここで止める。
+// 宛先がフォージなのにトークンを用意できない場合は、何が足りないのかを名指しするエラーを返す。
 func (p *Plan) Token(ctx context.Context, cache *tokencache.Cache) (string, error) {
 	switch p.Kind() {
 	case config.KindGitHubApp:
@@ -98,13 +100,14 @@ func (p *Plan) credentialUser() string {
 // git の設定は .git/config にもグローバル設定にも書かない。GIT_CONFIG_* で
 // このプロセス限定に閉じることで、同じリポジトリを人間や他のエージェントが
 // 同時に触っても名義と認証が混ざらない。
-func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache) (map[string]string, error) {
-	token, err := p.Token(ctx, cache)
-	if err != nil {
-		return nil, err
-	}
+//
+// トークンを用意できなくても、返した環境変数は使える。名義を付け、認証を塞いだものになっていて、
+// commit や rebase のような手元の操作はそのまま動く。tokenErr はそのときの理由で、
+// 認証エラーだけでは何が足りないのか分からないので、呼び出し側が利用者に見せる。
+func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache) (env map[string]string, tokenErr error) {
+	token, tokenErr := p.Token(ctx, cache)
 
-	env := map[string]string{
+	env = map[string]string{
 		"GIT_AUTHOR_NAME":     p.Identity.Name,
 		"GIT_AUTHOR_EMAIL":    p.Identity.Email,
 		"GIT_COMMITTER_NAME":  p.Identity.Name,
@@ -117,15 +120,26 @@ func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache) (map[string]str
 		"FGJ_TOKEN":           BlockedToken,
 	}
 
+	if token == "" {
+		token = BlockedToken
+	}
 	switch p.Kind() {
 	case config.KindGitHubApp:
 		env["GH_TOKEN"] = token
 	case config.KindForgejo:
 		env["FGJ_TOKEN"] = token
 		env["FGJ_HOST"] = p.Target.Host
+		// fgj は FGJ_HOST より FGJ_HOSTNAME を優先する。親の環境に別のホストが入っていると、
+		// そこへ bot のトークンを送ってしまう。
+		env["FGJ_HOSTNAME"] = p.Target.Host
 	}
-	if token == "" {
-		token = BlockedToken
+
+	// 宛先がフォージなのに認証を用意できないときは、ssh も塞ぐ。
+	// 空けておくと、人間の SSH 鍵で push が通ってしまう。
+	if tokenErr != nil {
+		env["GIT_SSH_COMMAND"] = blockedSSHCommand
+		// 種類を決めておかないと、git が調べるためにコマンドを余分に呼ぶことがある。
+		env["GIT_SSH_VARIANT"] = "ssh"
 	}
 
 	// KEY_0 の空文字で既存の credential.helper 一覧をリセットし（人間の資格情報が
@@ -141,5 +155,5 @@ func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache) (map[string]str
 	env["GIT_CONFIG_VALUE_1"] = fmt.Sprintf(
 		`!f() { echo username=%s; echo "password=${NARIKIRI_TOKEN}"; }; f`, p.credentialUser())
 
-	return env, nil
+	return env, tokenErr
 }

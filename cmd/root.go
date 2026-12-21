@@ -28,7 +28,7 @@ var rootCmd = &cobra.Command{
 コミット名義を、そのコマンドのプロセス限定で設定して実行する。
 
 宛先は origin の URL から判定し、ホストごとに GH_TOKEN / FGJ_TOKEN を
-使い分ける。フォージでない origin では名義だけを設定する。
+使い分ける。フォージでない origin や、設定の無いホストでは名義だけを設定する。
 使えるトークンが無い側の gh / fgj は、人間のトークンを使わないように塞ぐ。`,
 	Version:       version.String(),
 	SilenceUsage:  true,
@@ -54,7 +54,8 @@ func addTargetFlags(c *cobra.Command) {
 }
 
 // resolvePlan はキャラクターを読み、宛先を決めて Plan を組む。ネットワークには触らない。
-func resolvePlan(name string) (*forge.Plan, error) {
+// gitOpts は origin を読むリポジトリを選ぶ git のオプション（remote.FromGit を参照）。
+func resolvePlan(name string, gitOpts ...string) (*forge.Plan, error) {
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return nil, err
@@ -66,9 +67,9 @@ func resolvePlan(name string) (*forge.Plan, error) {
 
 	var t remote.Target
 	if flagRepo != "" || flagHost != "" {
-		t, err = targetFromFlags()
+		t, err = targetFromFlags(gitOpts)
 	} else {
-		t, _, err = remote.FromGit("")
+		t, _, err = remote.FromGit(gitOpts...)
 	}
 	if err != nil {
 		return nil, err
@@ -76,7 +77,7 @@ func resolvePlan(name string) (*forge.Plan, error) {
 	return forge.Resolve(c, t), nil
 }
 
-func targetFromFlags() (remote.Target, error) {
+func targetFromFlags(gitOpts []string) (remote.Target, error) {
 	t := remote.Target{Host: flagHost}
 
 	if flagRepo != "" {
@@ -90,7 +91,7 @@ func targetFromFlags() (remote.Target, error) {
 	// --repo だけではどのホストの owner/repo か決まらない。
 	// origin から補えるなら補い、駄目なら明示させる。
 	if t.Host == "" {
-		if fromGit, _, err := remote.FromGit(""); err == nil && fromGit.Host != "" {
+		if fromGit, _, err := remote.FromGit(gitOpts...); err == nil && fromGit.Host != "" {
 			t.Host = fromGit.Host
 		} else {
 			return t, fmt.Errorf("--repo を渡すときは --host も渡す（origin からホストを判定できない）")

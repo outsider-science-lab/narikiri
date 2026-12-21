@@ -53,7 +53,7 @@ type Forge struct {
 type Character struct {
 	// Name は characters のキー。ファイルには書かず、読むときにキーから埋める。
 	Name string `yaml:"-"`
-	// FallbackIdentity は origin がフォージでないリポジトリで使う名義。
+	// FallbackIdentity は origin がフォージでないか、設定の無いホストのリポジトリで使う名義。
 	// どのフォージの名義を借りるかではなく、値そのものを書く。
 	FallbackIdentity Identity          `yaml:"fallback_identity"`
 	Forges           map[string]*Forge `yaml:"forges"`

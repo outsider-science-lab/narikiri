@@ -1,8 +1,16 @@
 package cmd
 
 import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/outsider-science-lab/narikiri/internal/config"
+	"github.com/outsider-science-lab/narikiri/internal/forge"
 )
 
 // GH_TOKEN / FGJ_TOKEN にホスト名は入っていないので、内側のコマンドが別ホストを
@@ -22,6 +30,18 @@ func TestCheckHostMismatch(t *testing.T) {
 			[]string{"fgj", "pr", "list", "--hostname", "git.example.com"}, true},
 		{"= 形式でも止める", "code.ledyba.org",
 			[]string{"fgj", "pr", "list", "--hostname=git.example.com"}, true},
+		{"fgj の -R に書いたホストがずれていたら止める", "code.ledyba.org",
+			[]string{"fgj", "pr", "list", "-R", "git.example.com/owner/repo"}, true},
+		{"つなげて書いた -R でも止める", "code.ledyba.org",
+			[]string{"fgj", "pr", "list", "-Rgit.example.com/owner/repo"}, true},
+		{"--repo= でも止める", "code.ledyba.org",
+			[]string{"fgj", "pr", "list", "--repo=git.example.com/owner/repo"}, true},
+		{"-R のホストが一致していれば通す", "code.ledyba.org",
+			[]string{"fgj", "pr", "list", "-R", "code.ledyba.org/owner/repo"}, false},
+		{"-R にホストが無ければ通す", "code.ledyba.org",
+			[]string{"fgj", "pr", "list", "-R", "owner/repo"}, false},
+		{"git diff の -R はリポジトリの指定ではない", "code.ledyba.org",
+			[]string{"git", "diff", "-R", "cmd/testdata/file"}, false},
 		{"フォージ無しの宛先は判定しない", "",
 			[]string{"fgj", "pr", "list", "--hostname", "git.example.com"}, false},
 	}
@@ -46,5 +66,137 @@ func TestMergeEnvReplacesParentValue(t *testing.T) {
 	want := []string{"EMPTY=", "FGJ_TOKEN=bot", "GH_TOKEN=bot", "GH_TOKEN_NOTE=keep", "PATH=/bin"}
 	if !slices.Equal(got, want) {
 		t.Errorf("mergeEnv() = %v, want %v", got, want)
+	}
+}
+
+// サブコマンドより前の、リポジトリの場所を決めるオプションだけを取り出す。
+func TestGitLocation(t *testing.T) {
+	tests := []struct {
+		argv string
+		want string
+	}{
+		{"git -C a commit", "-C a"},
+		{"git -C a -C b status", "-C a -C b"}, // 重ねて書くと、git は前の -C からの相対パスとして読む
+		{"git --git-dir a/.git --work-tree=a status", "--git-dir a/.git --work-tree=a"},
+		{"git --git-dir=a/.git log", "--git-dir=a/.git"},
+		{"/usr/bin/git -C a status", "-C a"},
+		{"git.exe -C a status", "-C a"},
+
+		// 値を取るほかのオプションを、サブコマンドや -C と取り違えない
+		{"git -c user.name=x -C a status", "-C a"},
+		{"git --namespace -C -C a status", "-C a"},
+		{"git --no-pager -C a log", "-C a"},
+
+		{"git status", ""},
+		{"git commit -C HEAD", ""},
+		{"git diff -C a b", ""},
+		{"git -C", ""},
+		{"make -C a", ""},
+		{"gh -C a", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.argv, func(t *testing.T) {
+			if got := strings.Join(gitLocation(strings.Fields(tt.argv)), " "); got != tt.want {
+				t.Errorf("gitLocation(%q) = %q, want %q", tt.argv, got, tt.want)
+			}
+		})
+	}
+}
+
+// writeRunConfig は、code.ledyba.org だけを設定したキャラクター koto を用意する。
+func writeRunConfig(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "narikiri", "config.yaml")
+	cfg := &config.Config{Characters: map[string]*config.Character{"koto": {
+		FallbackIdentity: config.Identity{Name: "koto-fallback", Email: "fallback@example.com"},
+		Forges: map[string]*config.Forge{"code.ledyba.org": {
+			Kind: config.KindForgejo, Login: "koto", Email: "koto@example.com", Token: "pat-dummy",
+		}},
+	}}}
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	old := configPath
+	configPath = path
+	t.Cleanup(func() { configPath = old })
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+}
+
+func initRepo(t *testing.T, origin string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", origin}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	return dir
+}
+
+// git -C で別のリポジトリを指したら、いまいる場所ではなく、指した先の origin で決める。
+func TestRunEnvFollowsGitLocation(t *testing.T) {
+	writeRunConfig(t)
+	here := initRepo(t, "https://git.example.com/owner/repo.git")
+	there := initRepo(t, "https://code.ledyba.org/owner/repo.git")
+	t.Chdir(here)
+
+	tests := []struct {
+		name      string
+		argv      []string
+		wantEmail string
+		wantToken string
+	}{
+		{"-C が無ければいまいる場所", []string{"git", "status"}, "fallback@example.com", forge.BlockedToken},
+		{"-C なら指した先", []string{"git", "-C", there, "status"}, "koto@example.com", "pat-dummy"},
+		{"--git-dir でも指した先", []string{"git", "--git-dir=" + filepath.Join(there, ".git"), "status"}, "koto@example.com", "pat-dummy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env, err := runEnv("koto", tt.argv, &bytes.Buffer{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if env["GIT_COMMITTER_EMAIL"] != tt.wantEmail || env["NARIKIRI_TOKEN"] != tt.wantToken {
+				t.Errorf("email = %q, token = %q, want %q, %q",
+					env["GIT_COMMITTER_EMAIL"], env["NARIKIRI_TOKEN"], tt.wantEmail, tt.wantToken)
+			}
+		})
+	}
+}
+
+// 設定の無いホストのリポジトリでも、手元の commit は止めずにキャラクターの名義で残す。
+func TestRunEnvUnconfiguredHostAllowsLocalCommit(t *testing.T) {
+	writeRunConfig(t)
+	dir := initRepo(t, "https://git.example.com/owner/repo.git")
+	t.Chdir(dir)
+
+	var warn bytes.Buffer
+	env, err := runEnv("koto", []string{"git", "commit"}, &warn)
+	if err != nil {
+		t.Fatalf("手元の操作まで止めてはいけない: %v", err)
+	}
+	if !strings.Contains(warn.String(), "narikiri setup koto --host git.example.com") {
+		t.Errorf("足りない設定を警告していない: %q", warn.String())
+	}
+
+	c := exec.Command("git", "commit", "-q", "--allow-empty", "-m", "test")
+	c.Env = mergeEnv(os.Environ(), env)
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v: %s", err, out)
+	}
+	out, err := exec.Command("git", "log", "-1", "--format=%an <%ae> %cn <%ce>").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "koto-fallback <fallback@example.com> koto-fallback <fallback@example.com>"
+	if got := strings.TrimSpace(string(out)); got != want {
+		t.Errorf("名義 = %q, want %q", got, want)
+	}
+
+	// 宛先のずれで止めるのは、送ると漏れるトークンがあるときだけ。
+	if _, err := runEnv("koto", []string{"fgj", "pr", "list", "--hostname", "code.ledyba.org"}, &warn); err != nil {
+		t.Errorf("渡すトークンが無いのに止めた: %v", err)
 	}
 }
