@@ -18,7 +18,7 @@ narikiri run sakurai-koto -- fgj pr create
 
 | 終了コード | 意味 |
 |---|---|
-| 125 | narikiri 自身の失敗（設定が読めない、未設定のキャラクター、引数やフラグの誤り、宛先を決められない、ホストのずれで止めた、など） |
+| 125 | narikiri 自身の失敗（設定が読めない、未設定のキャラクター、引数やフラグの誤り、宛先を決められない、ホストのずれで止めた、親の `GIT_CONFIG_*` が壊れている、など） |
 | 126 | コマンドは見つかったが起動できない（実行できる形式でない、実行権が無い、カレントディレクトリの実行ファイルを名前だけで指した、など） |
 | 127 | コマンドが見つからない。`PATH` にある同じ名前のファイルに実行権が無いときと、Windows で拡張子の無いファイルを指したときも含む（スクリプトは `bash <スクリプト>` の形で渡す） |
 
@@ -41,23 +41,20 @@ Linux・macOS・Windows のバイナリと入れ方がある。入れたあと�
 | Forgejo を設定したホスト | `FGJ_TOKEN` / `FGJ_HOST`（bot の PAT）+ bot 名義 |
 | 設定の無いホスト | コミット名義のみ（`fallback_identity`）と警告 |
 | `owner/repo` の形にならない URL（SSH のパスなど） | コミット名義のみ（`fallback_identity`） |
-| 宛先なし（git リポジトリの外・remote が1つも無い） | コミット名義のみ（`fallback_identity`）。`ssh` は塞ぐ。`gh` / `fgj` の `-R` から宛先を読めれば、そのホストのものを注入する |
+| 宛先なし（git リポジトリの外・remote が1つも無い） | コミット名義のみ（`fallback_identity`）。`gh` / `fgj` の `-R` から宛先を読めれば、そのホストのものを注入する |
 
 フォージ上のリポジトリなのにトークンを用意できない場合（ホストの設定が無い、GitHub App が入っていない、
 通信できないなど）も、止めずに名義だけを付けて実行する。`commit` や `rebase` のような手元の操作まで止めると、
 ラッパーを外して実行するしかなくなるため。足りないものは警告として標準エラー出力に出す。
-このときは `ssh` の接続も止める。空けておくと、人間の SSH 鍵で push が通ってしまうため。
+git の認証は、接続するときに取り直す。ホストの設定が無ければ使えるトークンも無いので、`ssh` と、認証の要る HTTPS の接続は止まる。
 
 `git` に `-C`・`--git-dir`・`--work-tree` を渡したときは、それが指すリポジトリの `origin` で判定する。
 
-宛先なしのときも、git の HTTPS は使える。認証は接続先で選ぶので（後述）、`clone` はリポジトリの外からそのまま実行できる。
+宛先なしのときも、git は使える。認証は接続先で選ぶので（後述）、`clone` はリポジトリの外からそのまま実行できる。
 
 ```bash
 narikiri run sakurai-koto -- git clone https://code.ledyba.org/<owner>/<repo>.git
 ```
-
-`ssh` は、人間の SSH 鍵で通ってしまわないよう止める。フォージには HTTPS の URL を使う。
-自前のサーバーなど、フォージでない宛先に手元の SSH 鍵でつなぐときは、`origin` に登録する。
 
 `gh` / `fgj` は、コマンド自身に渡した `-R` / `--repo` から宛先を読む。
 
@@ -86,7 +83,7 @@ bot のつもりの操作が人間の名義で残ってしまうため。
 bot のトークンを別のホストへ送らないよう、`fgj` の `--hostname`、`-R HOST/OWNER/REPO`、`fgj api` に渡した URL の
 ホストが宛先とずれていたら、実行前に止める。環境変数 `FGJ_HOSTNAME` と `GH_HOST` は宛先のホストで上書きする。
 
-git の HTTPS の認証だけは、上の判定によらず、git が実際に接続したホストと `owner` で選ぶ。
+git の認証だけは、上の判定によらず、git が実際に接続したホストと `owner` で選ぶ。
 `narikiri run sakurai-koto -- make release` のようなスクリプトの中で別のリポジトリに触っても、
 そのリポジトリのトークンを使い、別のホストには送らない。
 渡せるトークンが無ければ、理由を標準エラー出力に出して git を止める。人間の資格情報は聞きに行かない。
@@ -96,13 +93,50 @@ git の HTTPS の認証だけは、上の判定によらず、git が実際に�
 
 次の認証は塞がない。手元の設定がそのまま使われる。
 
-- トークンのあるホストと、フォージでない remote の `ssh` で使う SSH 鍵（[#2](https://code.ledyba.org/outsider-science-lab/narikiri/issues/2)）
 - `~/.netrc`、URL に埋め込んだ資格情報（`url.<base>.insteadOf` で書き換わる場合も含む）、`http.<url>.extraHeader`
+- 設定に無い名前（`~/.ssh/config` の別名、IP アドレス、別のホスト名）でフォージを指し、`owner/repo` の形でもない `origin` の SSH 鍵。
+  フォージでない `origin` と見分けられない
+- `git` を通さずに呼んだ `ssh`・`scp` と、libgit2 を使うツールの SSH 鍵
+- スクリプトの中で `GIT_SSH_COMMAND` を入れ直した後の SSH 鍵
+- スクリプトの中で `GIT_CONFIG_COUNT` を消した後の、HTTPS の資格情報（`unset $(git rev-parse --local-env-vars)` も含む）。`ssh` は止まる
+- `git -c credential.helper= -c credential.helper=<ヘルパー>` のように、コマンドの中で消して入れ直したヘルパー
 
 GitHub App のインストール ID は設定に持たない。`owner` から実行時に引くので、
 App を新しい org に入れても設定を触らずにそこで動く。
 
 `--repo <owner>/<repo>` と `--host <host>` で明示もできる（git の作業ツリーの外から `gh` / `fgj` を使うときなど）。
+
+親の環境が `GIT_CONFIG_COUNT` などで渡した git の設定は残り、narikiri の分はその後ろに付く。親の credential helper は使わない。
+親の `GIT_CONFIG_*` が壊れている（数でない、`GIT_CONFIG_KEY_<n>` が足りない、など）と、git がどこでも動かないので、実行前に 125 で止まる。
+
+### `ssh` の URL
+
+人間の SSH 鍵で通ってしまわないよう、git の `ssh` の接続は次のように扱う。仕組みは [docs/design/ssh-gate.md](docs/design/ssh-gate.md) にある。
+
+| 接続先 | 動作 |
+|---|---|
+| キャラクターに設定のあるホスト | HTTPS に読み替え、bot のトークンでつなぐ。`origin` 以外の remote、コマンドに渡した URL、submodule も同じ |
+| どのキャラクターにも設定の無いホストにある、`owner/repo` の形でない `origin` 自身（`backup:/srv/git/x` など。`pushurl` も含む） | 手元の `ssh` でつなぐ（`GIT_SSH_COMMAND`、`core.sshCommand`、`GIT_SSH` も効く） |
+| それ以外 | 止めて、理由と直し方を出す |
+
+`narikiri run` の中では、`git remote -v` に読み替えた後の HTTPS の URL が出る。`.git/config` の URL は変わらない。
+
+次のものは止まる。
+
+- フォージでない remote のうち、`origin` でないもの（`git push backup` など）。その remote を `origin` にしたリポジトリから実行する
+- フォージでない `origin` の submodule。`origin` とパスが違うため
+- フォージでない `origin` の Git LFS。`git-lfs` は、止まった理由を見せないことがある
+- 自分の git の設定の `insteadOf` か `pushInsteadOf` が、設定のあるホストの HTTPS の URL を `ssh` に書き換えているとき。その規則を外す
+- 設定のあるホストのうち、ポートやユーザー名を読み取れない URL（submodule にだけ書かれた別のポートなど）。エラーに出る `git -c url.….insteadOf=…` を付けて実行する
+
+HTTPS を提供しないホストや、443 以外のポートで提供するホストでは、自分の git の設定にその URL を書く。
+同じ書き出しの規則は、利用者のものが narikiri のものより優先される。前方一致なので、使っている URL の形ごとに要る。
+
+```bash
+git config --global --add url.http://git.example.com:3000/.insteadOf ssh://git@git.example.com/
+git config --global --add url.http://git.example.com:3000/.insteadOf ssh://git@git.example.com:2222/
+git config --global --add url.http://git.example.com:3000/.insteadOf git@git.example.com:
+```
 
 ## 付け忘れを止める
 
@@ -157,7 +191,8 @@ GIT_CONFIG_VALUE_1 = "!f() { echo \"narikiri: narikiri run キャラクター --
 
 名前が空だと、git は `user.name` の設定があってもコミットを拒み、エラーにメールアドレスの欄を出す。そこに直し方を書いてある。
 同じ理由で、自分でコミットを作るテストやスクリプトも、一時リポジトリに `user.name` を設定していても止まる。
-`GIT_SSH_COMMAND` の `f() { echo "narikiri: ` という書き出しは変えない。`narikiri run` は、これを見て塞ぎを外す。
+`GIT_SSH_COMMAND` の `f() { echo "narikiri: ` という書き出しは変えない。`narikiri run` は、これを見て、
+利用者の `ssh` の設定ではないと判断し、接続先を見て通すかを決める関門に入れ替える。
 
 付け忘れて止まったら、`narikiri run` を付けて同じコマンドをやり直す。途中の状態が残る次の操作だけは、続け方が違う。
 
