@@ -28,8 +28,9 @@ var rootCmd = &cobra.Command{
 	Long: `キャラクター（GitHub App や Forgejo の bot アカウント）の認証と
 コミット名義を、そのコマンドのプロセス限定で設定して実行する。
 
-宛先は origin の URL から判定し、ホストごとに GH_TOKEN / FGJ_TOKEN を
-使い分ける。フォージでない origin や、設定の無いホストでは名義だけを設定する。
+宛先は、--host / --repo、gh / fgj のコマンドに書いた宛先（-R など）、origin の順に決め、
+ホストごとに GH_TOKEN / FGJ_TOKEN を使い分ける。フォージでない origin や、設定の無いホストでは
+名義だけを設定する。
 使えるトークンが無い側の gh / fgj は、人間のトークンを使わないように塞ぐ。`,
 	Version:       version.String(),
 	SilenceUsage:  true,
@@ -80,8 +81,8 @@ func init() {
 
 // addTargetFlags は宛先を明示するフラグを付ける。
 func addTargetFlags(c *cobra.Command) {
-	c.Flags().StringVar(&flagRepo, "repo", "", "宛先のリポジトリ <owner>/<repo>（既定: origin から判定）")
-	c.Flags().StringVar(&flagHost, "host", "", "宛先のホスト（既定: origin から判定）")
+	c.Flags().StringVar(&flagRepo, "repo", "", "宛先のリポジトリ <owner>/<repo>（--host を省くと、ホストは origin から補う）")
+	c.Flags().StringVar(&flagHost, "host", "", "宛先のホスト（--repo も省くと、run ではコマンドに書いた宛先、無ければ origin）")
 }
 
 // resolvePlan はキャラクターを読み、宛先を決めて Plan を組む。ネットワークには触らない。

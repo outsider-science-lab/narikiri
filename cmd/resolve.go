@@ -13,7 +13,8 @@ import (
 var resolveCmd = &cobra.Command{
 	Use:   "resolve <character>",
 	Short: "宛先と名義の判定結果を出す（トークンは発行しない）",
-	Long: `origin から判定した宛先と、注入する名義・環境変数名を表示する。
+	Long: `--host / --repo か origin から判定した宛先と、注入する名義・環境変数名を表示する。
+run のコマンドに書いた宛先（gh -R など）は反映しない。
 
 トークンは発行も表示もしない。worktree が想定と違う owner に解決されていないかを
 確かめるためのもので、値を端末に残さずに済む。`,

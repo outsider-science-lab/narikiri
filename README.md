@@ -18,7 +18,7 @@ narikiri run sakurai-koto -- fgj pr create
 
 | 終了コード | 意味 |
 |---|---|
-| 125 | narikiri 自身の失敗（設定が読めない、未設定のキャラクター、引数やフラグの誤り、宛先を決められない、ホストのずれで止めた、親の `GIT_CONFIG_*` が壊れている、など） |
+| 125 | narikiri 自身の失敗（設定が読めない、未設定のキャラクター、引数やフラグの誤り、`--repo` だけを渡してホストを決められない、ホストのずれで止めた、親の `GIT_CONFIG_*` が壊れている、など） |
 | 126 | コマンドは見つかったが起動できない（実行できる形式でない、実行権が無い、カレントディレクトリの実行ファイルを名前だけで指した、など） |
 | 127 | コマンドが見つからない。`PATH` にある同じ名前のファイルに実行権が無いときと、Windows で拡張子の無いファイルを指したときも含む（スクリプトは `bash <スクリプト>` の形で渡す） |
 
@@ -33,21 +33,30 @@ Linux・macOS・Windows のバイナリと入れ方がある。入れたあと�
 
 ## 宛先の判定
 
-`origin` の URL からホストと `owner/repo` を読み、ホストごとに認証を切り替える。
+宛先は、`narikiri run` の `--host` / `--repo`、コマンドに書いた宛先、`origin` の順に、最初に決まったものを使い、
+ホストごとに認証を切り替える。仕組みは [docs/design/target.md](docs/design/target.md) にある。
 
-| origin | 注入するもの |
+コマンドから読むのは、`gh` / `fgj` を直接実行したときの次の形だけ。
+
+- `gh`: `-R [<ホスト>/]<owner>/<repo>`、`gh api repos/<owner>/<repo>/…`、`gh repo view|clone <owner>/<repo>`。ホストを省くと `github.com`
+- `fgj`: `-R <ホスト>/<owner>/<repo>`、`--hostname <ホスト>`、`fgj api https://<ホスト>/…`。ホストが無ければ `origin`
+
+`gh` で指した `owner` に App が無く、`origin` も GitHub なら、`origin` のトークンで実行して知らせる（公開の情報を読むため）。
+
+| 宛先 | 注入するもの |
 |---|---|
 | GitHub App を設定したホスト | `GH_TOKEN`（installation access token）/ `GH_HOST` + bot 名義 |
 | Forgejo を設定したホスト | `FGJ_TOKEN` / `FGJ_HOST`（bot の PAT）+ bot 名義 |
 | 設定の無いホスト | コミット名義のみ（`fallback_identity`）と警告 |
 | `owner/repo` の形にならない URL（SSH のパスなど） | コミット名義のみ（`fallback_identity`） |
-| 宛先なし（git リポジトリの外・remote が1つも無い） | コミット名義のみ（`fallback_identity`）。`gh` / `fgj` の `-R` から宛先を読めれば、そのホストのものを注入する |
+| 宛先なし（git リポジトリの外・`origin` が無い） | コミット名義のみ（`fallback_identity`） |
 
 フォージ上のリポジトリなのにトークンを用意できない場合（ホストの設定が無い、GitHub App が入っていない、
 通信できないなど）も、止めずに名義だけを付けて実行する。`commit` や `rebase` のような手元の操作まで止めると、
 ラッパーを外して実行するしかなくなるため。足りないものは警告として標準エラー出力に出す。
 GitHub のトークンの取得を待つのは 5 秒まで。`narikiri run <キャラクター> -- gh …` のように `gh` を直接実行するときだけ、30 秒まで待つ。
 スクリプトの中で `gh` を呼ぶときも、待つのは 5 秒まで。回線が遅くて足りなければ、先に `narikiri run <キャラクター> -- gh --version` を 1 回実行する。取れたトークンは、その後のスクリプトでも使われる。
+警告が別の宛先（`git -C`、`--host` / `--repo`、コマンドの `-R` など）で出たなら、案内の `narikiri run <キャラクター> -- gh --version` は、そのリポジトリの中で実行するか、同じ `--host` と `--repo` を付けて実行する。
 取れなかったことは短い間覚えておき、続けて呼んでも待たせない（[トークンキャッシュ](#トークンキャッシュ)）。
 git の認証は、接続するときに取り直す。ホストの設定が無ければ使えるトークンも無いので、`ssh` と、認証の要る HTTPS の接続は止まる。
 
@@ -59,38 +68,48 @@ git の認証は、接続するときに取り直す。ホストの設定が無�
 narikiri run sakurai-koto -- git clone https://code.ledyba.org/<owner>/<repo>.git
 ```
 
-`gh` / `fgj` は、コマンド自身に渡した `-R` / `--repo` から宛先を読む。
+`gh` / `fgj` も、コマンドに宛先を書けばリポジトリの外から実行できる。
 
 ```bash
 narikiri run sakurai-koto -- fgj issue list -R code.ledyba.org/<owner>/<repo>
 narikiri run sakurai-koto -- gh issue list -R <owner>/<repo>
 ```
 
-`gh` でホストを省くと `github.com` と見なす。`fgj` では、ホストを `-R` に含めるか、`-R` に加えて `--hostname` で渡す。
-`-R` が無いか、`fgj` のホストが分からないときと、スクリプトの中で `gh` / `fgj` を呼ぶときは、`narikiri run` に `--repo` と `--host` を渡す。
-`origin` があるリポジトリの中では、`-R` を書いても `origin` で決める。
+宛先を上の形で書けないコマンドと、スクリプトの中で `gh` / `fgj` を呼ぶときは、`narikiri run` に `--host <ホスト>` と `--repo <owner>/<repo>` を渡す。
+GitHub のトークンは `owner` ごとに違うので、`--host github.com` には `--repo` も要る。
 
-リポジトリの外で宛先を読み取れなければ、認証を塞いだことを警告として標準エラー出力に出す。
+リポジトリの外で宛先を決められなければ、認証を塞いだことを警告として標準エラー出力に出す。
 
-`origin` が無くほかの remote だけがあるリポジトリでは、どれが宛先か決められないので止まる。
-`--repo` と `--host` を渡せば実行できる。
+`origin` が無くほかの remote だけがあるリポジトリでは、どれが宛先か決められないので、同じく警告を出し、宛先なしとして扱う。
+手元の操作は `fallback_identity` の名義で動く。`gh` / `fgj` と、人間の鍵を使う `ssh` は塞がれる。
+HTTPS の git は、接続先で認証を選ぶので、bot のトークンで通る。
 
 使えるトークンが無い枠（`GH_TOKEN` / `GH_ENTERPRISE_TOKEN` / `FGJ_TOKEN`）には、無効な値
 `narikiri-blocked` を入れる。
 空けておくと `gh` / `fgj` が自分の設定ファイルにある人間のトークンを使い、
 bot のつもりの操作が人間の名義で残ってしまうため。
 
-宛先を読み取れないときと、フォージ無しのリポジトリでは `gh` / `fgj` が、GitHub のリポジトリの中では `fgj` が、認証エラーになる。
-宛先を `--repo` と `--host` で渡せば、その宛先のトークンで実行できる。
+宛先を決められないときと、フォージ無しのリポジトリでは `gh` / `fgj` が、GitHub のリポジトリの中ではホストを書かない `fgj` が、認証エラーになる。
 
-bot のトークンを別のホストへ送らないよう、`fgj` の `--hostname`、`-R HOST/OWNER/REPO`、`fgj api` に渡した URL の
-ホストが宛先とずれていたら、実行前に止める。環境変数 `FGJ_HOSTNAME` と `GH_HOST` は宛先のホストで上書きする。
+bot のトークンを別のホストへ送らないよう、`gh` / `fgj` の指すホストが宛先とずれていたら、実行前に止める。見るのは次のもの。
+
+- `gh` / `fgj` の `--hostname`
+- `fgj` の `-R HOST/OWNER/REPO` と、`fgj api` に渡した URL
+- `gh` の引数と環境変数 `GH_REPO` が指す `*.ghe.com`（`github.com` のほかに、`gh` が `GH_TOKEN` を送る唯一のホスト）
+
+環境変数 `FGJ_HOSTNAME` と `GH_HOST` は宛先のホストで上書きする。
+
+次のものは止められない。`fgj` は、環境変数で受け取ったトークンをどのホストにも送る（[ledyba/fgj-dev#20](https://code.ledyba.org/ledyba/fgj-dev/issues/20)）。
+
+- スクリプト・エイリアス・拡張の中で、別のホストを指す `fgj` と、`*.ghe.com` を指す `gh`
+- `timeout 30 fgj -R <別のホスト>/<owner>/<repo>` のように、ほかのコマンドから起動する `fgj` の `-R` と URL。`*.ghe.com` を指す `gh` も、`--hostname` のほかは同じ
 
 git の認証だけは、上の判定によらず、git が実際に接続したホストと `owner` で選ぶ。
 `narikiri run sakurai-koto -- make release` のようなスクリプトの中で別のリポジトリに触っても、
 そのリポジトリのトークンを使い、別のホストには送らない。
 渡せるトークンが無ければ、理由を標準エラー出力に出して git を止める。人間の資格情報は聞きに行かない。
 見るのはホスト名だけなので、同じホスト名ならポートが違っても、暗号化しない `http://` でもトークンを送る。
+`gh repo clone` のように `gh` が中で起動する git の認証は、接続先ではなく、起動時の `GH_TOKEN` で決まる。
 
 コミット名義と `gh` / `fgj` のトークンは起動時に決まり、スクリプトの中で別のリポジトリに移っても変わらない。
 
@@ -108,8 +127,6 @@ GitHub App のインストール ID は設定に持たない。`owner` から実
 App を新しい org に入れても設定を触らずにそこで動く。
 入れる直前に「App が無い」と確かめていれば、`gh` を直接実行するときと git の HTTPS の認証を除いて、動くまで最長 10 分かかる。
 `narikiri run <キャラクター> -- gh --version` を 1 回実行すれば、その後はすぐ動く。
-
-`--repo <owner>/<repo>` と `--host <host>` で明示もできる（git の作業ツリーの外から `gh` / `fgj` を使うときなど）。
 
 親の環境が `GIT_CONFIG_COUNT` などで渡した git の設定は残り、narikiri の分はその後ろに付く。親の credential helper は使わない。
 親の `GIT_CONFIG_*` が壊れている（数でない、`GIT_CONFIG_KEY_<n>` が足りない、設定の名前になっていない、など）と、git がどこでも動かないので、実行前に 125 で止まる。
@@ -340,6 +357,7 @@ narikiri selfupgrade            # narikiri 自身を最新リリースに更新
 ```
 
 宛先の確認は `resolve` を使う。`token` は値がスクロールバックに残る。
+`resolve` が見るのは `--host` / `--repo` と `origin` だけで、`run` のコマンドに書いた宛先は反映しない。
 
 ## トークンキャッシュ
 
