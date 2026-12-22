@@ -44,7 +44,7 @@ var runCmd = &cobra.Command{
 			return err
 		}
 
-		if err := execCommand(path, args[1:], mergeEnv(dropBlockedSSH(os.Environ()), env)); err != nil {
+		if err := execCommand(path, args[1:], mergeEnv(os.Environ(), env)); err != nil {
 			return &codedError{exitCannotRun, err}
 		}
 		return nil
@@ -72,18 +72,24 @@ func init() {
 // ラッパーを外して実行するしかなくなり、人間の名義でコミットが残る。
 // 理由は warn に出す。標準出力は実行するコマンドのものなので混ぜない。
 func runEnv(name string, argv []string, warn io.Writer) (map[string]string, error) {
+	parentConfigs, err := parentGitConfigCount()
+	if err != nil {
+		return nil, err
+	}
+	if err := checkParentGitParameters(); err != nil {
+		return nil, err
+	}
+
 	plan, err := resolvePlan(name, gitLocation(argv)...)
 	if plan != nil && plan.NoTarget {
 		if t := targetFromArgv(argv); t.IsForge() {
-			// NoTarget は残す。コマンドが中で git を呼んだときに、人間の ssh の鍵を使わせない。
 			plan = forge.Resolve(plan.Character, t)
-			plan.NoTarget = true
 			err = nil
 		}
 	}
 	if errors.Is(err, remote.ErrNoRepository) {
 		fmt.Fprintf(warn, "narikiri: 警告: %v\n"+
-			"narikiri: 名義だけを付けて実行する。git の HTTPS の認証は接続先で選び、ssh・gh・fgj の認証は塞ぐ\n", err)
+			"narikiri: 名義だけを付けて実行する。git の認証は接続先で選び、gh・fgj の認証は塞ぐ\n", err)
 	} else if err != nil {
 		return nil, err
 	}
@@ -97,11 +103,29 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 		return nil, err
 	}
 
-	env, tokenErr := plan.Env(ctx(), cache, helper)
+	// remote は、宛先を決める --host / --repo とは関わりなく、git が実際に使うものを読む。
+	gitOpts := gitGlobalOptions(argv)
+	remotes := remote.Remotes(gitOpts...)
+	urls := slices.Clone(argv) // git に直接渡した URL もある
+	for _, r := range remotes {
+		urls = append(urls, r.URL)
+	}
+
+	env, tokenErr := plan.Env(ctx(), cache)
+	// ssh の関門も git の設定も、トークンを用意できなくても要る。下の分岐より後に置くと、そのときだけ人間の認証で通ってしまう。
+	if err := putSSHGate(env, name, nonForgeOrigins(remotes), gitOpts); err != nil {
+		return nil, err
+	}
+	credentials := forge.CredentialConfig(helper)
+	putGitConfig(env, parentConfigs, slices.Concat(credentials, forge.HTTPSRewrites(plan.Character, urls)))
+	putGitParameters(env, credentials)
 	if tokenErr != nil {
 		// 渡るのは forge.BlockedToken だけで漏れるものが無いので、宛先のずれは検査しない。
-		fmt.Fprintf(warn, "narikiri: 警告: %v\n"+
-			"narikiri: 名義だけを付けて実行する。この宛先への、認証の要る操作（push、gh、fgj など）は失敗する\n", tokenErr)
+		note := "この宛先への、認証の要る操作（push、gh、fgj など）は失敗する"
+		if plan.Forge != nil {
+			note = "gh・fgj の認証は塞ぐ。git の認証は、接続するときに取り直す"
+		}
+		fmt.Fprintf(warn, "narikiri: 警告: %v\nnarikiri: 名義だけを付けて実行する。%s\n", tokenErr, note)
 		return env, nil
 	}
 	if err := checkHostMismatch(plan.Target.Host, argv); err != nil {
@@ -180,6 +204,16 @@ func commandName(argv []string) string {
 //
 // 見るのはサブコマンドより前だけ。`git commit -C <commit>` や `git diff -C` の -C は別の意味になる。
 func gitLocation(argv []string) []string {
+	return gitOptions(argv, false)
+}
+
+// gitGlobalOptions は、gitLocation に、設定を渡すオプション（-c と --config-env）を加えて取り出す。
+// argv の git と同じ設定で、別の git のコマンドを動かすときに使う。
+func gitGlobalOptions(argv []string) []string {
+	return gitOptions(argv, true)
+}
+
+func gitOptions(argv []string, withConfig bool) []string {
 	if commandName(argv) != "git" {
 		return nil
 	}
@@ -195,6 +229,11 @@ func gitLocation(argv []string) []string {
 			opts = append(opts, a, argv[i])
 		case a == "--bare" || strings.HasPrefix(a, "--git-dir=") || strings.HasPrefix(a, "--work-tree="):
 			opts = append(opts, a)
+		case withConfig && i+1 < len(argv) && (a == "-c" || a == "--config-env"):
+			i++
+			opts = append(opts, a, argv[i])
+		case withConfig && strings.HasPrefix(a, "--config-env="):
+			opts = append(opts, a)
 		case a == "-c" || a == "--namespace" || a == "--config-env" || a == "--attr-source" || a == "--super-prefix":
 			i++ // 値を取るが、リポジトリの場所には関わらない
 		case !strings.HasPrefix(a, "-"):
@@ -202,23 +241,6 @@ func gitLocation(argv []string) []string {
 		}
 	}
 	return opts
-}
-
-// dropBlockedSSH は、親の環境 environ が narikiri の塞ぎで ssh を止めていたら、それを取り除く。
-//
-// 名義と認証を最初から塞いだ環境（README の「付け忘れを止める」）や、宛先の違う narikiri run の
-// 中から呼ばれたときに、付けたままだと、使える宛先の ssh まで通らない。
-// この宛先でも塞ぐ必要があれば、forge.Env が改めて付ける。利用者が自分で設定した値には触らない。
-func dropBlockedSSH(environ []string) []string {
-	if !slices.ContainsFunc(environ, func(kv string) bool {
-		v, ok := strings.CutPrefix(kv, "GIT_SSH_COMMAND=")
-		return ok && strings.HasPrefix(v, forge.BlockedSSHPrefix)
-	}) {
-		return environ
-	}
-	return slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
-		return strings.HasPrefix(kv, "GIT_SSH_COMMAND=") || strings.HasPrefix(kv, "GIT_SSH_VARIANT=")
-	})
 }
 
 // mergeEnv は、親の環境 environ に env を重ねる。同じ名前のものは親の側を取り除く。

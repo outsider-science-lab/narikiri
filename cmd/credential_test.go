@@ -30,7 +30,7 @@ func TestMain(m *testing.M) {
 	// 塞いだ環境（README の「付け忘れを止める」）や narikiri run の中でテストを流しても、
 	// 親の名義や認証の設定が入り込まないようにする。
 	for _, kv := range os.Environ() {
-		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "GIT_") {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "GIT_") || strings.HasPrefix(name, "NARIKIRI_SSH_") {
 			os.Unsetenv(name)
 		}
 	}
@@ -92,14 +92,36 @@ func setHumanCredentials(t *testing.T, url string) {
 // lsRemote は env を重ねて git ls-remote を実行し、失敗したときの出力を返す。
 func lsRemote(t *testing.T, env map[string]string, url string) string {
 	t.Helper()
-	c := exec.CommandContext(t.Context(), "git", "ls-remote", url)
-	c.Dir = t.TempDir() // このリポジトリ自身の git 設定に左右されないようにする
+	// このリポジトリ自身の git 設定に左右されないようにする
+	return failingGit(t, t.TempDir(), env, "ls-remote", url)
+}
+
+// failingGit は env を重ねて dir で git を実行し、失敗したときの出力を返す。
+func failingGit(t *testing.T, dir string, env map[string]string, args ...string) string {
+	t.Helper()
+	c := exec.CommandContext(t.Context(), "git", args...)
+	c.Dir = dir
 	c.Env = mergeEnv(os.Environ(), env)
 	out, err := c.CombinedOutput()
 	if err == nil {
-		t.Fatalf("401 なのに git が成功した: %s", out)
+		t.Fatalf("git %v が成功した: %s", args, out)
 	}
 	return string(out)
+}
+
+// appendGlobalGitConfig は、setHumanCredentials が用意した利用者の git の設定に text を足す。
+func appendGlobalGitConfig(t *testing.T, text string) {
+	t.Helper()
+	f, err := os.OpenFile(os.Getenv("GIT_CONFIG_GLOBAL"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // トークンは、run を起動した場所の宛先ではなく、git が実際に接続したホストで選ぶ。

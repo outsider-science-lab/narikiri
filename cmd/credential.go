@@ -86,10 +86,19 @@ func readCredentialRequest(in io.Reader) (host, path string, err error) {
 
 // credentialHelper は、git の credential.helper に登録するコマンドを組み立てる。
 //
-// git は sh で実行する。PATH や、git を動かす場所に左右されないよう、絶対パスで書く。
 // トークンを出せなかったとき（narikiri を起動できなかったときも含む）は quit=1 を返して git を止める。
 // 何も返さないと、git は GIT_ASKPASS（エディタが人間の資格情報を返すことがある）に聞きに行く。
 func credentialHelper(name string) (string, error) {
+	self, err := selfCommand()
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`!f() { %s credential %s "$1" || echo quit=1; }; f`, self, shellQuote(name)), nil
+}
+
+// selfCommand は、git が sh で narikiri 自身を同じ設定ファイルで呼び戻すための、コマンドの書き出しを返す。
+// PATH や、git を動かす場所に左右されないよう、絶対パスで書く。
+func selfCommand() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -98,8 +107,7 @@ func credentialHelper(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf(`!f() { %s --config %s credential %s "$1" || echo quit=1; }; f`,
-		shellQuote(filepath.ToSlash(exe)), shellQuote(filepath.ToSlash(cfg)), shellQuote(name)), nil
+	return shellQuote(filepath.ToSlash(exe)) + " --config " + shellQuote(filepath.ToSlash(cfg)), nil
 }
 
 // shellQuote は s を sh の 1 つの引数として書く。

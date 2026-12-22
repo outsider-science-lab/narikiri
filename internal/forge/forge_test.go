@@ -3,8 +3,7 @@ package forge
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -118,7 +117,7 @@ func TestEnvForgejo(t *testing.T) {
 	}
 
 	p := Resolve(c, remote.Target{Host: "code.ledyba.org", Owner: "outsider-science-lab", Repo: "narikiri"})
-	env, err := p.Env(t.Context(), cache, "!helper")
+	env, err := p.Env(t.Context(), cache)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,10 +135,36 @@ func TestEnvForgejo(t *testing.T) {
 	if env["GIT_AUTHOR_NAME"] != "koto" || env["GIT_COMMITTER_EMAIL"] != "koto@example.com" {
 		t.Errorf("名義が Forgejo のものになっていない: %v", env)
 	}
-	// 人間の資格情報が先に使われないよう、既存のヘルパー一覧を空でリセットしてから登録する。
-	if env["GIT_CONFIG_KEY_0"] != "credential.helper" || env["GIT_CONFIG_VALUE_0"] != "" ||
-		env["GIT_CONFIG_KEY_1"] != "credential.helper" || env["GIT_CONFIG_VALUE_1"] != "!helper" {
-		t.Errorf("credential.helper をリセットしてから登録していない: %v", env)
+}
+
+// 人間の資格情報が先に使われないよう、既存のヘルパー一覧を空でリセットしてから登録する。
+func TestCredentialConfig(t *testing.T) {
+	got := CredentialConfig("!helper")
+	want := []GitConfig{{"credential.helper", ""}, {"credential.helper", "!helper"}, {"credential.useHttpPath", "true"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("CredentialConfig() = %q, want %q", got, want)
+	}
+}
+
+// ホスト順に並び、urls からは、設定のあるホストの、まだ無い書き出しだけを足す。
+func TestHTTPSRewrites(t *testing.T) {
+	c := newTestCharacter(t)
+	got := HTTPSRewrites(c, []string{
+		"push", "ssh://git@Code.Ledyba.Org:2222/o/r", "ssh://git@Code.Ledyba.Org:2222/o/other", "git@github.com:o/r", "ssh://git@example.invalid:2222/o/r",
+	})
+	var want []GitConfig
+	for _, host := range []string{"code.ledyba.org", "github.com"} {
+		for _, prefix := range []string{
+			"ssh://git@HOST/", "ssh://git@HOST:22/", "ssh://HOST/", "ssh://HOST:22/", "git@HOST:", "git@HOST:/", "HOST:", "HOST:/",
+		} {
+			want = append(want, GitConfig{"url.https://" + host + "/.insteadOf", strings.Replace(prefix, "HOST", host, 1)})
+		}
+		if host == "code.ledyba.org" {
+			want = append(want, GitConfig{"url.https://code.ledyba.org/.insteadOf", "ssh://git@Code.Ledyba.Org:2222/"})
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("HTTPSRewrites() = %q, want %q", got, want)
 	}
 }
 
@@ -175,7 +200,7 @@ func TestEnvNeverLeavesTokenSlotEmpty(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env, err := Resolve(c, tt.target).Env(t.Context(), cache, "!helper")
+			env, err := Resolve(c, tt.target).Env(t.Context(), cache)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -199,7 +224,7 @@ func TestEnvNeverLeavesTokenSlotEmpty(t *testing.T) {
 }
 
 // トークンを用意できないフォージでも、手元の操作のために名義は付ける。
-// 認証は人間のものに落ちないよう ssh も含めて塞ぎ、足りないものは tokenErr で名指しする。
+// gh / fgj の認証は人間のものに落ちないよう塞ぎ、足りないものは tokenErr で名指しする。
 func TestEnvWithoutTokenKeepsIdentityAndBlocksAuth(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	c := newTestCharacter(t)
@@ -222,7 +247,7 @@ func TestEnvWithoutTokenKeepsIdentityAndBlocksAuth(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env, tokenErr := Resolve(c, tt.target).Env(t.Context(), cache, "!helper")
+			env, tokenErr := Resolve(c, tt.target).Env(t.Context(), cache)
 			if tokenErr == nil || !strings.Contains(tokenErr.Error(), tt.wantErr) {
 				t.Errorf("tokenErr = %v, want %q を含むエラー", tokenErr, tt.wantErr)
 			}
@@ -237,42 +262,7 @@ func TestEnvWithoutTokenKeepsIdentityAndBlocksAuth(t *testing.T) {
 					t.Errorf("%s = %q, want %q", k, env[k], want)
 				}
 			}
-
-			// 人間の ssh（core.sshCommand で代用する）が呼ばれず、塞ぐ側のコマンドで失敗する。
-			dir := t.TempDir()
-			cmd := exec.CommandContext(t.Context(), "git",
-				"-c", "core.sshCommand=echo human-ssh >&2; false #", "ls-remote", "ssh://git@example.invalid:2222/owner/repo.git")
-			cmd.Dir = dir
-			cmd.Env = os.Environ()
-			for k, v := range env {
-				cmd.Env = append(cmd.Env, k+"="+v)
-			}
-			out, err := cmd.CombinedOutput()
-			if err == nil || strings.Contains(string(out), "human-ssh") || !strings.Contains(string(out), "ssh の接続を止めた") {
-				t.Errorf("ssh が塞がれていない: err = %v, 出力 = %s", err, out)
-			}
 		})
-	}
-}
-
-// トークンのある宛先と、フォージでない宛先（backup:/srv/... など）の ssh には触らない。
-func TestEnvLeavesSSHAlone(t *testing.T) {
-	c := newTestCharacter(t)
-	cache, err := tokencache.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, target := range []remote.Target{
-		{Host: "code.ledyba.org", Owner: "owner", Repo: "repo"},
-		remote.Parse("backup:/srv/git/outsider-science-lab/narikiri"),
-	} {
-		env, tokenErr := Resolve(c, target).Env(t.Context(), cache, "!helper")
-		if tokenErr != nil {
-			t.Fatalf("%+v: %v", target, tokenErr)
-		}
-		if v, ok := env["GIT_SSH_COMMAND"]; ok {
-			t.Errorf("%+v: GIT_SSH_COMMAND = %q, want 設定しない", target, v)
-		}
 	}
 }
 

@@ -72,19 +72,7 @@ func TestAmbientBlock(t *testing.T) {
 	t.Chdir(initRepo(t, "https://code.ledyba.org/owner/repo.git"))
 
 	srv := newAuthServer(t)
-	setHumanCredentials(t, srv.URL)
-	gitconfig := os.Getenv("GIT_CONFIG_GLOBAL")
-	f, err := os.OpenFile(gitconfig, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString("[user]\n\tname = human\n\temail = human@example.com\n" +
-		"[core]\n\tsshCommand = echo human-ssh >&2; false #\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
+	setHumanGit(t, srv)
 
 	git := func(environ []string, args ...string) (string, error) {
 		t.Helper()
@@ -142,44 +130,39 @@ func TestAmbientBlock(t *testing.T) {
 	if out, _ := git(blocked, "log", "-1", "--format=%an <%ae> %cn <%ce>"); strings.TrimSpace(out) != "koto <koto@example.com> koto <koto@example.com>" {
 		t.Errorf("名義 = %q, want koto", out)
 	}
-	if out, _ := run(ssh...); strings.Contains(out, guide) || !strings.Contains(out, "human-ssh") {
-		t.Errorf("narikiri run を付けても ssh が塞がれたまま: %s", out)
-	}
-
-	// 宛先のトークンが無い narikiri run は ssh を塞ぐ。その中から使える宛先を指せば、塞ぎは外れる。
-	narikiri := []string{os.Args[0], "--config", configPath, "run", "koto"}
-	outer := append(slices.Clone(narikiri), "--host", "unknown.example", "--repo", "owner/repo", "--")
-	for _, tt := range []struct {
-		name  string
-		args  []string
-		human bool
-	}{
-		{"外側だけ", append(slices.Clone(outer), append([]string{"git"}, ssh...)...), false},
-		{"入れ子", append(slices.Clone(outer), append(append(slices.Clone(narikiri), "--", "git"), ssh...)...), true},
-	} {
-		c := exec.CommandContext(t.Context(), tt.args[0], tt.args[1:]...)
-		out, _ := c.CombinedOutput()
-		if strings.Contains(string(out), "human-ssh") != tt.human {
-			t.Errorf("%s: 手元の ssh が使われたか = %v, want %v: %s", tt.name, !tt.human, tt.human, out)
-		}
+	// 塞ぎは関門に入れ替わる。origin でない宛先なので、案内を出して止まる。
+	if out, _ := run(ssh...); strings.Contains(out, guide) || strings.Contains(out, "human-ssh") || !strings.Contains(out, "ssh の接続を止めた") {
+		t.Errorf("narikiri run を付けたときの ssh が、関門で止まっていない: %s", out)
 	}
 }
 
-// 取り除くのは narikiri が入れた塞ぎだけで、利用者が自分で設定した値には触らない。
-func TestDropBlockedSSH(t *testing.T) {
-	blocked := "GIT_SSH_COMMAND=" + readmeBlockEnv(t)["GIT_SSH_COMMAND"]
+// 使うのは利用者が入れた値だけで、narikiri が入れたものなら、控えてある値に戻す。
+func TestParentSSH(t *testing.T) {
+	blocked := readmeBlockEnv(t)["GIT_SSH_COMMAND"]
+	gate, err := sshGateCommand("koto", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
-		name     string
-		in, want []string
+		name                       string
+		command, variant           string
+		savedCommand, savedVariant string
+		wantCommand, wantVariant   string
 	}{
-		{"narikiri の塞ぎは取り除く", []string{"A=1", blocked, "GIT_SSH_VARIANT=ssh", "B=2"}, []string{"A=1", "B=2"}},
-		{"利用者の設定は残す", []string{"GIT_SSH_COMMAND=ssh -i key", "GIT_SSH_VARIANT=ssh"}, []string{"GIT_SSH_COMMAND=ssh -i key", "GIT_SSH_VARIANT=ssh"}},
-		{"設定が無ければ何もしない", []string{"GIT_SSH_VARIANT=plink"}, []string{"GIT_SSH_VARIANT=plink"}},
+		{"利用者の値", "ssh -i key", "ssh", "", "", "ssh -i key", "ssh"},
+		{"利用者の値は、控えより優先", "ssh -i key", "", "old", "plink", "ssh -i key", ""},
+		{"README の塞ぎ", blocked, "ssh", "", "", "", ""},
+		{"関門", gate, "ssh", "ssh -i key", "plink", "ssh -i key", "plink"},
+		{"種類だけの設定", "", "plink", "", "", "", "plink"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := dropBlockedSSH(tt.in); !slices.Equal(got, tt.want) {
-				t.Errorf("dropBlockedSSH() = %q, want %q", got, tt.want)
+			t.Setenv("GIT_SSH_COMMAND", tt.command)
+			t.Setenv("GIT_SSH_VARIANT", tt.variant)
+			t.Setenv(savedSSHCommand, tt.savedCommand)
+			t.Setenv(savedSSHVariant, tt.savedVariant)
+			if command, variant := parentSSH(); command != tt.wantCommand || variant != tt.wantVariant {
+				t.Errorf("parentSSH() = %q, %q, want %q, %q", command, variant, tt.wantCommand, tt.wantVariant)
 			}
 		})
 	}
