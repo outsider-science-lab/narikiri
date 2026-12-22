@@ -64,7 +64,7 @@ git の HTTPS の認証は、宛先によらず、git が実際に接続した�
 | それ以外 | `gh` / `fgj` を起動するものかもしれない引数より後ろの `--hostname` |
 
 - `gh` か `fgj` かは、読む側では `gh`・`fgj`（と `.exe`）だけ、検査する側では広く見る（`mentionsCLI`）。`fgj.cmd`、`fgj-dev`、`my-gh` のような名前と、
-  `bash -c 'fgj "$@"' _ …` のようなスクリプトにも当てる。`docker run -e GH_TOKEN` のような、環境変数だけの引数には当てない。
+  `bash -c 'fgj "$@"' _ …` のようなスクリプトにも当てる。`docker run` の `-e GH_TOKEN` や `-e GH_DEBUG=1` のような、環境変数だけの引数には当てない。
 - 関係の無いコマンドでも、`docker run --name gh-runner --hostname web` のように、`gh` / `fgj` と読める引数の後ろに `--hostname` があると止まる。
   `--hostname` を先に書けば通る。
 - `gh` で見るホストが 2 つだけなのは、`github.com` のほかに `GH_TOKEN` が送られるのがそこだけだから。
