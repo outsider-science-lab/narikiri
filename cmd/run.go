@@ -88,11 +88,12 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 			err = nil
 		}
 	}
-	if errors.Is(err, remote.ErrNoRepository) {
+	if plan == nil {
+		return nil, err
+	}
+	if err != nil {
 		fmt.Fprintf(warn, "narikiri: 警告: %v\n"+
 			"narikiri: 名義だけを付けて実行する。git の認証は接続先で選び、gh・fgj の認証は塞ぐ\n", err)
-	} else if err != nil {
-		return nil, err
 	}
 	cache, err := tokencache.New()
 	if err != nil {

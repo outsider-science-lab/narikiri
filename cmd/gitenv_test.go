@@ -206,7 +206,7 @@ func TestRunStopsOnBrokenParentGitConfig(t *testing.T) {
 				}
 				return
 			}
-			if code != exitNarikiri || !strings.Contains(stderr, tt.want) || strings.Contains(stderr, "宛先が無い") {
+			if code != exitNarikiri || !strings.Contains(stderr, tt.want) || strings.Contains(stderr, "宛先を決められない") {
 				t.Errorf("終了コード = %d, want %d と %q\n%s", code, exitNarikiri, tt.want, stderr)
 			}
 		})

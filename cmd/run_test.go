@@ -348,21 +348,45 @@ func TestResolveOutsideRepository(t *testing.T) {
 	if err := resolveCmd.RunE(resolveCmd, []string{"koto"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "gh / fgj は塞ぐ") || !strings.Contains(out.String(), "not a git repository") {
+	if !strings.Contains(out.String(), "gh / fgj の認証は塞ぐ") || !strings.Contains(out.String(), "not a git repository") {
 		t.Errorf("塞ぐことと、その理由を出していない: %s", out.String())
 	}
 }
 
-// 宛先を決められない理由が「宛先が無い」ではないものは、これまでどおり実行前に止める。
-func TestRunEnvStopsOnAmbiguousRemote(t *testing.T) {
+// origin が無く、ほかの remote だけがあっても、手元の操作は止めない。gh / fgj の認証は塞ぎ、直し方を出す。
+func TestRunWithOtherRemoteOnly(t *testing.T) {
 	writeRunConfig(t)
 	dir := initRepo(t, "https://code.ledyba.org/owner/repo.git")
-	if out, err := exec.Command("git", "-C", dir, "remote", "rename", "origin", "upstream").CombinedOutput(); err != nil {
-		t.Fatalf("git remote rename: %v: %s", err, out)
-	}
+	gitIn(t, dir, "remote", "rename", "origin", "upstream")
 	t.Chdir(dir)
-	if env, err := runEnv("koto", []string{"gh", "pr", "list"}, &bytes.Buffer{}); err == nil || env != nil {
-		t.Errorf("origin が無く upstream がある場所で止めていない: err = %v, env の有無 = %t", err, env != nil)
+
+	code, stderr := narikiri(t, dir, nil, "run", "koto", "--", "git", "commit", "-q", "--allow-empty", "-m", "test")
+	if code != 0 {
+		t.Fatalf("commit の終了コード = %d\n%s", code, stderr)
+	}
+	for _, want := range []string{"ほかの remote（upstream）がある", "-R", "--host", "--repo"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("警告に %q が無い: %s", want, stderr)
+		}
+	}
+	out, err := exec.Command("git", "log", "-1", "--format=%an <%ae> %cn <%ce>").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(string(out)), "koto-fallback <fallback@example.com> koto-fallback <fallback@example.com>"; got != want {
+		t.Errorf("名義 = %q, want %q", got, want)
+	}
+
+	for _, argv := range [][]string{{"gh", "pr", "list"}, {"fgj", "pr", "list"}} {
+		env, err := runEnv("koto", argv, &bytes.Buffer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range []string{"GH_TOKEN", "GH_ENTERPRISE_TOKEN", "FGJ_TOKEN"} {
+			if env[k] != forge.BlockedToken {
+				t.Errorf("%v: %s = %q, want %q", argv, k, env[k], forge.BlockedToken)
+			}
+		}
 	}
 }
 

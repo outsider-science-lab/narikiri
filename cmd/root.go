@@ -87,8 +87,9 @@ func addTargetFlags(c *cobra.Command) {
 // resolvePlan はキャラクターを読み、宛先を決めて Plan を組む。ネットワークには触らない。
 // gitOpts は origin を読むリポジトリを選ぶ git のオプション（remote.FromGit を参照）。
 //
-// git リポジトリの外では、remote.ErrNoRepository と一緒に、宛先の無い Plan も返す。
+// origin から宛先を決められないときは、その理由と一緒に、宛先の無い Plan も返す。
 // 宛先が無くても続けられる run と resolve は、これを使う。
+// 設定やフラグの誤りでは、Plan は nil になる。
 func resolvePlan(name string, gitOpts ...string) (*forge.Plan, error) {
 	cfg, err := config.Load(configPath)
 	if err != nil {
@@ -102,19 +103,18 @@ func resolvePlan(name string, gitOpts ...string) (*forge.Plan, error) {
 	var t remote.Target
 	noTarget := false
 	if flagRepo != "" || flagHost != "" {
-		t, err = targetFromFlags(gitOpts)
+		if t, err = targetFromFlags(gitOpts); err != nil {
+			return nil, err
+		}
 	} else {
 		var url string
 		t, url, err = remote.FromGit(gitOpts...)
 		noTarget = url == ""
 	}
-	if err != nil && !errors.Is(err, remote.ErrNoRepository) {
-		return nil, err
-	}
 	plan := forge.Resolve(c, t)
 	plan.NoTarget = noTarget
 	if err != nil {
-		return plan, fmt.Errorf("宛先が無い（gh / fgj の宛先は --host と --repo で渡せる）: %w", err)
+		return plan, fmt.Errorf("宛先を決められない（gh / fgj の宛先は、-R などでコマンドに書くか、--host と --repo で渡す）: %w", err)
 	}
 	return plan, nil
 }
