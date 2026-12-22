@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -19,19 +20,19 @@ type Target struct {
 // IsForge は、この宛先がフォージ上のリポジトリとして解決できたかを返す。
 func (t Target) IsForge() bool { return t.Host != "" && t.Owner != "" }
 
-// FromGit は dir（空ならカレントディレクトリ）の origin URL を読んで解析する。
+// FromGit は origin の URL を読んで解析する。
+//
+// 見るのはカレントディレクトリのリポジトリ。gitOpts に git のグローバルオプション（"-C", <path> など）を
+// 渡すと、それが指すリポジトリを見る。パスの解釈は git 自身に任せる。
 // linked worktree や submodule の中でも、git 自身がそこの設定を解決するので追加の処理は要らない。
 //
 // remote が1つも無いリポジトリ（git init しただけ、など）は「フォージ無し」として空の Target を返す。
 // origin は無いが他の remote があるリポジトリと、git リポジトリの外ではエラーにする。
 // gh は origin 以外の remote（upstream など）からも宛先を拾うので、そこをフォージ無しとして
 // 通すと、宛先があるのに認証だけが塞がれた状態で gh が動いてしまう。
-func FromGit(dir string) (Target, string, error) {
+func FromGit(gitOpts ...string) (Target, string, error) {
 	git := func(args ...string) ([]byte, error) {
-		if dir != "" {
-			args = append([]string{"-C", dir}, args...)
-		}
-		return exec.Command("git", args...).Output()
+		return exec.Command("git", slices.Concat(gitOpts, args)...).Output()
 	}
 
 	out, err := git("remote", "get-url", "origin")

@@ -2,8 +2,10 @@ package forge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/bradleyfalzon/ghinstallation/v2"
 	"github.com/google/go-github/v88/github"
@@ -32,22 +34,39 @@ func AppClient(f *config.Forge) (*github.Client, error) {
 // インストール ID を設定ファイルに持たないのは、App を新しい org に入れるたびに
 // 手で書き足す羽目になり、書き忘れが静かな失敗になるため。owner から引けば
 // 設定を触らずに新しい org へ広がる。
-func findInstallation(ctx context.Context, cl *github.Client, owner, repo string) (int64, error) {
+func findInstallation(ctx context.Context, cl *github.Client, slug, owner, repo string) (int64, error) {
+	finds := []func() (*github.Installation, *github.Response, error){
+		func() (*github.Installation, *github.Response, error) {
+			return cl.Apps.GetOrganizationInstallation(ctx, owner)
+		},
+		func() (*github.Installation, *github.Response, error) { return cl.Apps.GetUserInstallation(ctx, owner) },
+	}
 	if repo != "" {
-		inst, _, err := cl.Apps.GetRepositoryInstallation(ctx, owner, repo)
+		finds = slices.Insert(finds, 0, func() (*github.Installation, *github.Response, error) {
+			return cl.Apps.GetRepositoryInstallation(ctx, owner, repo)
+		})
+	}
+
+	var notFound, failed error
+	for _, find := range finds {
+		inst, _, err := find()
 		if err == nil {
 			return inst.GetID(), nil
 		}
+		var res *github.ErrorResponse
+		if errors.As(err, &res) && res.Response.StatusCode == http.StatusNotFound {
+			notFound = err
+		} else {
+			failed = err
+		}
 	}
-
-	if inst, _, err := cl.Apps.GetOrganizationInstallation(ctx, owner); err == nil {
-		return inst.GetID(), nil
+	// 1 つでも調べられなかったものがあれば、入っていないとは言い切れない。
+	if failed != nil {
+		return 0, fmt.Errorf("%s に App がインストールされているか調べられない: %w", owner, failed)
 	}
-	inst, _, err := cl.Apps.GetUserInstallation(ctx, owner)
-	if err != nil {
-		return 0, fmt.Errorf("%s に App がインストールされていない: %w", owner, err)
-	}
-	return inst.GetID(), nil
+	return 0, fmt.Errorf(
+		"%s に App がインストールされていない（https://github.com/apps/%s/installations/new で入れる）: %w",
+		owner, slug, notFound)
 }
 
 func githubToken(ctx context.Context, p *Plan, cache *tokencache.Cache) (string, error) {
@@ -65,7 +84,7 @@ func githubToken(ctx context.Context, p *Plan, cache *tokencache.Cache) (string,
 		return "", err
 	}
 
-	id, err := findInstallation(ctx, cl, owner, p.Target.Repo)
+	id, err := findInstallation(ctx, cl, p.Forge.Slug, owner, p.Target.Repo)
 	if err != nil {
 		return "", err
 	}

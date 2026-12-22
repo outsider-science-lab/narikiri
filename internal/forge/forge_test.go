@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-github/v88/github"
 	"gopkg.in/yaml.v3"
 
 	"github.com/outsider-science-lab/narikiri/internal/config"
@@ -130,6 +131,10 @@ func TestEnvForgejo(t *testing.T) {
 	}
 	if env["FGJ_HOST"] != "code.ledyba.org" {
 		t.Errorf("FGJ_HOST = %q", env["FGJ_HOST"])
+	}
+	// fgj は FGJ_HOST より FGJ_HOSTNAME を優先するので、親の環境の値を残さない。
+	if env["FGJ_HOSTNAME"] != "code.ledyba.org" {
+		t.Errorf("FGJ_HOSTNAME = %q", env["FGJ_HOSTNAME"])
 	}
 	if env["GIT_AUTHOR_NAME"] != "koto" || env["GIT_COMMITTER_EMAIL"] != "koto@example.com" {
 		t.Errorf("名義が Forgejo のものになっていない: %v", env)
@@ -277,23 +282,119 @@ func TestEnvNoForgeDoesNotSendHumanCredential(t *testing.T) {
 	}
 }
 
-// 設定を持たないフォージホストは、黙って通さずエラーにする。
-// 通すと、何が足りないのか分からない認証エラーになる。
-func TestTokenUnconfiguredForgeHostFails(t *testing.T) {
+// トークンを用意できないフォージでも、手元の操作のために名義は付ける。
+// 認証は人間のものに落ちないよう ssh も含めて塞ぎ、足りないものは tokenErr で名指しする。
+func TestEnvWithoutTokenKeepsIdentityAndBlocksAuth(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	c := newTestCharacter(t)
 	cache, err := tokencache.New()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	p := Resolve(c, remote.Target{Host: "gitlab.com", Owner: "owner", Repo: "repo"})
-	if _, err := p.Env(t.Context(), cache); err == nil {
-		t.Fatal("設定を持たないフォージホストでエラーにならなかった")
+	tests := []struct {
+		name      string
+		target    remote.Target
+		wantEmail string
+		wantErr   string
+	}{
+		{"設定の無いホスト", remote.Target{Host: "gitlab.com", Owner: "owner", Repo: "repo"},
+			"42+koto[bot]@users.noreply.github.com", "narikiri setup koto --host gitlab.com"},
+		// newTestCharacter の秘密鍵は壊れているので、トークンの発行は通信の前に失敗する。
+		{"トークンを発行できない GitHub", remote.Target{Host: "github.com", Owner: "owner", Repo: "repo"},
+			"42+koto[bot]@users.noreply.github.com", ""},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env, tokenErr := Resolve(c, tt.target).Env(t.Context(), cache)
+			if tokenErr == nil || !strings.Contains(tokenErr.Error(), tt.wantErr) {
+				t.Errorf("tokenErr = %v, want %q を含むエラー", tokenErr, tt.wantErr)
+			}
+			for k, want := range map[string]string{
+				"GIT_AUTHOR_EMAIL":    tt.wantEmail,
+				"GIT_COMMITTER_EMAIL": tt.wantEmail,
+				"GH_TOKEN":            BlockedToken,
+				"GH_ENTERPRISE_TOKEN": BlockedToken,
+				"FGJ_TOKEN":           BlockedToken,
+				"NARIKIRI_TOKEN":      BlockedToken,
+			} {
+				if env[k] != want {
+					t.Errorf("%s = %q, want %q", k, env[k], want)
+				}
+			}
 
-	// フォージでない origin は従来どおり名義だけ付けて通す。
-	p = Resolve(c, remote.Parse("backup:/srv/git/outsider-science-lab/narikiri"))
-	if _, err := p.Env(t.Context(), cache); err != nil {
-		t.Fatalf("フォージ無しの origin は通すべき: %v", err)
+			// 人間の ssh（core.sshCommand で代用する）が呼ばれず、塞ぐ側のコマンドで失敗する。
+			dir := t.TempDir()
+			cmd := exec.CommandContext(t.Context(), "git",
+				"-c", "core.sshCommand=echo human-ssh >&2; false #", "ls-remote", "ssh://git@example.invalid:2222/owner/repo.git")
+			cmd.Dir = dir
+			cmd.Env = os.Environ()
+			for k, v := range env {
+				cmd.Env = append(cmd.Env, k+"="+v)
+			}
+			out, err := cmd.CombinedOutput()
+			if err == nil || strings.Contains(string(out), "human-ssh") || !strings.Contains(string(out), "ssh の接続を止めた") {
+				t.Errorf("ssh が塞がれていない: err = %v, 出力 = %s", err, out)
+			}
+		})
+	}
+}
+
+// トークンのある宛先と、フォージでない宛先（backup:/srv/... など）の ssh には触らない。
+func TestEnvLeavesSSHAlone(t *testing.T) {
+	c := newTestCharacter(t)
+	cache, err := tokencache.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []remote.Target{
+		{Host: "code.ledyba.org", Owner: "owner", Repo: "repo"},
+		remote.Parse("backup:/srv/git/outsider-science-lab/narikiri"),
+		{},
+	} {
+		env, tokenErr := Resolve(c, target).Env(t.Context(), cache)
+		if tokenErr != nil {
+			t.Fatalf("%+v: %v", target, tokenErr)
+		}
+		if v, ok := env["GIT_SSH_COMMAND"]; ok {
+			t.Errorf("%+v: GIT_SSH_COMMAND = %q, want 設定しない", target, v)
+		}
+	}
+}
+
+// App が入っていないのか、調べられなかっただけなのかで、利用者のすることが違う。
+func TestFindInstallationError(t *testing.T) {
+	tests := []struct {
+		name            string
+		repo, org, user int // それぞれの問い合わせに返すステータス
+		want            string
+	}{
+		{"どれも無い", 404, 404, 404, "https://github.com/apps/koto/installations/new"},
+		{"どれも調べられない", 500, 500, 500, "調べられない"},
+		{"一部だけ調べられない", 502, 404, 404, "調べられない"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasPrefix(r.URL.Path, "/repos/"):
+					w.WriteHeader(tt.repo)
+				case strings.HasPrefix(r.URL.Path, "/orgs/"):
+					w.WriteHeader(tt.org)
+				default:
+					w.WriteHeader(tt.user)
+				}
+			}))
+			defer srv.Close()
+			base := srv.URL + "/"
+			cl, err := github.NewClient(github.WithURLs(&base, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = findInstallation(t.Context(), cl, "koto", "owner", "repo")
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("findInstallation() error = %v, want %q を含むエラー", err, tt.want)
+			}
+		})
 	}
 }
