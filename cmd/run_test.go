@@ -309,10 +309,29 @@ func TestRunWithoutTarget(t *testing.T) {
 			}
 
 			out = git("-c", "core.sshCommand=echo human-ssh >&2; false #", "ls-remote", "ssh://git@example.invalid/owner/repo.git")
-			if strings.Contains(out, "human-ssh") || !strings.Contains(out, "ssh の接続を止めた") || !strings.Contains(out, "--host") {
+			if strings.Contains(out, "human-ssh") || !strings.Contains(out, "ssh の接続を止めた") || !strings.Contains(out, "HTTPS") {
 				t.Errorf("ssh が、案内を出して塞がれていない: %s", out)
 			}
 		})
+	}
+}
+
+// resolve も run と同じく続け、git がリポジトリを開けなかった理由を見せる。
+func TestResolveOutsideRepository(t *testing.T) {
+	writeRunConfig(t)
+	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	t.Setenv("LC_ALL", "C")
+	t.Chdir(dir)
+
+	var out bytes.Buffer
+	resolveCmd.SetOut(&out)
+	t.Cleanup(func() { resolveCmd.SetOut(nil) })
+	if err := resolveCmd.RunE(resolveCmd, []string{"koto"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "ssh も塞ぐ") || !strings.Contains(out.String(), "not a git repository") {
+		t.Errorf("塞ぐことと、その理由を出していない: %s", out.String())
 	}
 }
 

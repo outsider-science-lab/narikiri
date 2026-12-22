@@ -23,7 +23,8 @@ const BlockedToken = "narikiri-blocked"
 const blockedSSHCommand = BlockedSSHPrefix + `使える認証が無いので ssh の接続を止めた" >&2; exit 1; }; f`
 
 // blockedSSHNoTarget は、宛先が無いときの blockedSSHCommand。
-const blockedSSHNoTarget = BlockedSSHPrefix + `宛先が無いので ssh の接続を止めた（narikiri に --host <host> --repo <owner>/<repo> を渡す）" >&2; exit 1; }; f`
+// --host / --repo は勧めない。渡すと塞ぎが外れ、bot ではなく人間の鍵で通ってしまう。
+const blockedSSHNoTarget = BlockedSSHPrefix + `宛先が無いので ssh の接続を止めた（HTTPS の URL を使う。フォージでない宛先なら origin に登録する）" >&2; exit 1; }; f`
 
 // BlockedSSHPrefix は、narikiri が ssh を塞ぐために入れた GIT_SSH_COMMAND の書き出し。
 // README の「付け忘れを止める」の設定例も、同じ書き出しにしてある。
