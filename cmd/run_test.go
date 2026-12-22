@@ -242,3 +242,108 @@ func TestRunEnvUnconfiguredHostAllowsLocalCommit(t *testing.T) {
 		t.Errorf("渡すトークンが無いのに止めた: %v", err)
 	}
 }
+
+// 宛先が無くても、git の HTTPS の認証は接続先で選べるので、clone のような操作を止めない。
+// ssh と gh / fgj は接続先で選べないので、人間の認証に落ちないよう塞ぐ。
+func TestRunWithoutTarget(t *testing.T) {
+	outside := t.TempDir()
+	noRemote := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", noRemote).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+
+	for _, tt := range []struct {
+		name     string
+		dir      string
+		wantWarn bool // remote が無いリポジトリでの commit は普通の操作なので、警告しない
+	}{
+		{"リポジトリの外", outside, true},
+		{"remote が無いリポジトリ", noRemote, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			writeRunConfig(t)
+			t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(tt.dir))
+			t.Chdir(tt.dir)
+			srv := newAuthServer(t)
+			setHumanCredentials(t, srv.URL)
+			// 認証サーバーのホストにもトークンを設定する。
+			cfg, err := config.Load(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Characters["koto"].Forges["127.0.0.1"] = &config.Forge{
+				Kind: config.KindForgejo, Login: "koto", Email: "koto@example.com", Token: "pat-local",
+			}
+			if err := cfg.Save(configPath); err != nil {
+				t.Fatal(err)
+			}
+
+			var warn bytes.Buffer
+			env, err := runEnv("koto", []string{"git", "clone", srv.URL + "/owner/repo.git"}, &warn)
+			if err != nil {
+				t.Fatalf("宛先が無いだけで止めてはいけない: %v", err)
+			}
+			if got := strings.Contains(warn.String(), "--host"); got != tt.wantWarn {
+				t.Errorf("警告 = %q, want 警告の有無 = %v", warn.String(), tt.wantWarn)
+			}
+			for _, k := range []string{"GH_TOKEN", "GH_ENTERPRISE_TOKEN", "FGJ_TOKEN"} {
+				if env[k] != forge.BlockedToken {
+					t.Errorf("%s = %q, want %q", k, env[k], forge.BlockedToken)
+				}
+			}
+
+			git := func(args ...string) string {
+				t.Helper()
+				c := exec.CommandContext(t.Context(), "git", args...)
+				c.Env = mergeEnv(os.Environ(), env)
+				out, err := c.CombinedOutput()
+				if err == nil {
+					t.Fatalf("git %v が成功した: %s", args, out)
+				}
+				return string(out)
+			}
+
+			out := git("clone", srv.URL+"/owner/repo.git", filepath.Join(t.TempDir(), "clone"))
+			if got := srv.take(); !slices.Equal(got, []string{"koto:pat-local"}) {
+				t.Errorf("送られた資格情報 = %v, want koto のものだけ: %s", got, out)
+			}
+
+			out = git("-c", "core.sshCommand=echo human-ssh >&2; false #", "ls-remote", "ssh://git@example.invalid/owner/repo.git")
+			if strings.Contains(out, "human-ssh") || !strings.Contains(out, "ssh の接続を止めた") || !strings.Contains(out, "HTTPS") {
+				t.Errorf("ssh が、案内を出して塞がれていない: %s", out)
+			}
+		})
+	}
+}
+
+// resolve も run と同じく続け、git がリポジトリを開けなかった理由を見せる。
+func TestResolveOutsideRepository(t *testing.T) {
+	writeRunConfig(t)
+	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	t.Setenv("LC_ALL", "C")
+	t.Chdir(dir)
+
+	var out bytes.Buffer
+	resolveCmd.SetOut(&out)
+	t.Cleanup(func() { resolveCmd.SetOut(nil) })
+	if err := resolveCmd.RunE(resolveCmd, []string{"koto"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "ssh も塞ぐ") || !strings.Contains(out.String(), "not a git repository") {
+		t.Errorf("塞ぐことと、その理由を出していない: %s", out.String())
+	}
+}
+
+// 宛先を決められない理由が「宛先が無い」ではないものは、これまでどおり実行前に止める。
+func TestRunEnvStopsOnAmbiguousRemote(t *testing.T) {
+	writeRunConfig(t)
+	dir := initRepo(t, "https://code.ledyba.org/owner/repo.git")
+	if out, err := exec.Command("git", "-C", dir, "remote", "rename", "origin", "upstream").CombinedOutput(); err != nil {
+		t.Fatalf("git remote rename: %v: %s", err, out)
+	}
+	t.Chdir(dir)
+	if env, err := runEnv("koto", []string{"gh", "pr", "list"}, &bytes.Buffer{}); err == nil || env != nil {
+		t.Errorf("origin が無く upstream がある場所で止めていない: err = %v, env の有無 = %t", err, env != nil)
+	}
+}

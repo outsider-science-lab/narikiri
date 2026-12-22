@@ -22,6 +22,10 @@ const BlockedToken = "narikiri-blocked"
 // git は後ろに ssh の引数を足して sh に渡すので、関数で受けて捨てる。
 const blockedSSHCommand = BlockedSSHPrefix + `使える認証が無いので ssh の接続を止めた" >&2; exit 1; }; f`
 
+// blockedSSHNoTarget は、宛先が無いときの blockedSSHCommand。
+// --host / --repo は勧めない。渡すと塞ぎが外れ、bot ではなく人間の鍵で通ってしまう。
+const blockedSSHNoTarget = BlockedSSHPrefix + `宛先が無いので ssh の接続を止めた（HTTPS の URL を使う。フォージでない宛先なら origin に登録する）" >&2; exit 1; }; f`
+
 // BlockedSSHPrefix は、narikiri が ssh を塞ぐために入れた GIT_SSH_COMMAND の書き出し。
 // README の「付け忘れを止める」の設定例も、同じ書き出しにしてある。
 const BlockedSSHPrefix = `f() { echo "narikiri: `
@@ -31,6 +35,7 @@ const BlockedSSHPrefix = `f() { echo "narikiri: `
 type Plan struct {
 	Character *config.Character
 	Target    remote.Target
+	NoTarget  bool          // 宛先そのものが無い（リポジトリの外か、remote が 1 つも無い）。フォージでない origin とは区別する
 	Forge     *config.Forge // 宛先がフォージでない、または設定が無ければ nil
 	Identity  config.Identity
 }
@@ -148,8 +153,12 @@ func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache, credentialHelpe
 
 	// 宛先がフォージなのに認証を用意できないときは、ssh も塞ぐ。
 	// 空けておくと、人間の SSH 鍵で push が通ってしまう。
-	if tokenErr != nil {
+	// 宛先が無いときも同じ。HTTPS は credentialHelper が接続先で選ぶが、ssh の鍵は選べない。
+	if tokenErr != nil || p.NoTarget {
 		env["GIT_SSH_COMMAND"] = blockedSSHCommand
+		if p.NoTarget {
+			env["GIT_SSH_COMMAND"] = blockedSSHNoTarget
+		}
 		// 種類を決めておかないと、git が調べるためにコマンドを余分に呼ぶことがある。
 		env["GIT_SSH_VARIANT"] = "ssh"
 	}

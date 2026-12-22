@@ -261,7 +261,6 @@ func TestEnvLeavesSSHAlone(t *testing.T) {
 	for _, target := range []remote.Target{
 		{Host: "code.ledyba.org", Owner: "owner", Repo: "repo"},
 		remote.Parse("backup:/srv/git/outsider-science-lab/narikiri"),
-		{},
 	} {
 		env, tokenErr := Resolve(c, target).Env(t.Context(), cache, "!helper")
 		if tokenErr != nil {
