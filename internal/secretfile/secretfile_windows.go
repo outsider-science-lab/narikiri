@@ -258,14 +258,19 @@ func Check(path string) error {
 			continue
 		}
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		if containsSID(allowed, sid) || containsSID(extra, sid) {
+		if containsSID(allowed, sid) {
+			continue
+		}
+		// 同じ trustee に明示的な ACE と継承された ACE の両方があると、明示のほうが
+		// 先に並ぶ。継承かどうかは、重複を飛ばす前に見る。
+		if ace.Header.AceFlags&windows.INHERITED_ACE != 0 {
+			inherited = true
+		}
+		if containsSID(extra, sid) {
 			continue
 		}
 		extra = append(extra, sid)
 		reasons = append(reasons, describeSID(sid))
-		if ace.Header.AceFlags&windows.INHERITED_ACE != 0 {
-			inherited = true
-		}
 	}
 	if len(extra) > 0 {
 		return insecureError(path, inherited, fmt.Sprintf("%s に許可 ACE がある", strings.Join(reasons, ", ")))
@@ -289,8 +294,10 @@ func Check(path string) error {
 // 親から継承した ACL だけになるので、親のほうが緩ければ 2 行目までの間は許可が広がり、
 // 所有者が自分でなく、継承でも自分に権限が付かなければ、2 行目が拒否されうる。
 // inherited は、許可対象外の ACE の中に継承された ACE が含まれていたか。含まれていれば、
-// 案内する icacls はファイルだけを直すので、親ディレクトリの DACL も同様に
-// 締めないと次の同期（git pull など）で緩さが戻ることを併せて案内する。
+// ファイルだけ直しても次の同期（git pull など）で緩さが戻るので、親ディレクトリを
+// 直すコマンドも併せて案内する。ディレクトリの DACL を変えると、中のファイルが継承
+// している ACE も変わる（1 行目の直後は、さらに上のディレクトリの緩さも伝わりうる）。
+// ファイルを先に直して継承を切っておけば、その影響を受けない。
 func insecureError(path string, inherited bool, reason string) error {
 	self, err := currentUserSID()
 	if err != nil {
@@ -304,24 +311,20 @@ func insecureError(path string, inherited bool, reason string) error {
 	if err != nil {
 		return fmt.Errorf("%s が所有者以外から触れる（%s）が、直し方を組めない: %w", path, reason, err)
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "icacls \"%s\" /reset\n", path)
-	fmt.Fprintf(&b, `icacls "%s" /inheritance:r`, path)
-	fmt.Fprintf(&b, ` /grant:r "*%s:(F)" "*%s:(F)" "*%s:(F)"`, system.String(), admins.String(), self.String())
-
-	if !inherited {
-		return fmt.Errorf("%s が所有者以外から触れる（%s）。次の 2 行を続けて実行して直す（1 行目だけで止めると、かえって緩くなることがある）:\n%s", path, reason, b.String())
+	// perm は、付ける権限。ディレクトリでは継承の指定も含める。
+	fixCommands := func(target, perm string) string {
+		return fmt.Sprintf("icacls \"%[1]s\" /reset\n"+
+			"icacls \"%[1]s\" /inheritance:r /grant:r \"*%[3]s:%[2]s\" \"*%[4]s:%[2]s\" \"*%[5]s:%[2]s\"",
+			target, perm, system, admins, self)
 	}
-	// 親ディレクトリからの継承なので、ファイルだけ直しても次に config.yaml が
-	// 作り直されたとき（git pull など）に戻る。ディレクトリ側も同じ trustee で
-	// 締め、(OI)(CI) で中に作られるファイルへの継承を続けさせる。
-	dir := filepath.Dir(path)
-	var db strings.Builder
-	fmt.Fprintf(&db, `icacls "%s" /inheritance:r`, dir)
-	fmt.Fprintf(&db, ` /grant:r "*%s:(OI)(CI)(F)" "*%s:(OI)(CI)(F)" "*%s:(OI)(CI)(F)"`, system.String(), admins.String(), self.String())
-	return fmt.Errorf(
-		"%s が所有者以外から触れる（%s）。次の 2 行を続けて実行して直す（1 行目だけで止めると、かえって緩くなることがある）:\n%s\n"+
-			"これは親ディレクトリから継承された許可なので、ディレクトリ側も締めないと"+
-			"次に config.yaml が作り直されたとき（git pull など）に戻る:\n%s",
-		path, reason, b.String(), db.String())
+	msg := fmt.Sprintf("%s が所有者以外から触れる（%s）。次の 2 行を続けて実行して直す（1 行目だけで止めると、かえって緩くなることがある）:\n%s",
+		path, reason, fixCommands(path, "(F)"))
+	if inherited {
+		// (OI)(CI) で、中に作られるファイルへの継承を続けさせる。
+		msg += "\nこれは親ディレクトリから継承された許可なので、ディレクトリ側も締めないと" +
+			"次に config.yaml が作り直されたとき（git pull など）に戻る。" +
+			"続けて次の 2 行も同じように実行する:\n" +
+			fixCommands(filepath.Dir(path), "(OI)(CI)(F)")
+	}
+	return errors.New(msg)
 }

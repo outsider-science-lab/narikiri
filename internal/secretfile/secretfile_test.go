@@ -138,8 +138,8 @@ func TestCheckMentionsDirectoryWhenInherited(t *testing.T) {
 }
 
 // runFixCommands は、Check のエラーが案内する icacls のうち path を直すものを、
-// 上から順に 1 行ずつそのまま実行する（Windows 専用）。親ディレクトリを直すものは
-// 実行しない。
+// 上から順に 1 行ずつそのまま実行する（Windows 専用）。親ディレクトリを直すものは、
+// path にそのディレクトリを渡したときだけ実行する。
 func runFixCommands(t *testing.T, checkErr error, path string) {
 	t.Helper()
 	ran := false
@@ -156,7 +156,7 @@ func runFixCommands(t *testing.T, checkErr error, path string) {
 		}
 	}
 	if !ran {
-		t.Fatalf("ファイルを直す icacls コマンドが見当たらない: %v", checkErr)
+		t.Fatalf("%s を直す icacls コマンドが見当たらない: %v", path, checkErr)
 	}
 }
 
