@@ -37,10 +37,40 @@ var rootCmd = &cobra.Command{
 }
 
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
+	if c, err := rootCmd.ExecuteC(); err != nil {
 		fmt.Fprintln(os.Stderr, "エラー:", err)
-		os.Exit(1)
+		os.Exit(exitCode(c, err))
 	}
+}
+
+// run の終了コード。env や docker run と同じ。run はコマンドの終了コードをそのまま返すので、
+// それ以外の失敗は、コマンドがふつう使わない番号にする。
+const (
+	exitNarikiri  = 125 // narikiri 自身の失敗
+	exitCannotRun = 126 // コマンドは見つかったが起動できない
+	exitNotFound  = 127 // コマンドが見つからない
+)
+
+// codedError は、終了コードの決まったエラー。
+type codedError struct {
+	code int
+	err  error
+}
+
+func (e *codedError) Error() string { return e.err.Error() }
+func (e *codedError) Unwrap() error { return e.err }
+
+// exitCode は、サブコマンド c が err で失敗したときの終了コードを返す。
+// run の失敗は、cobra が RunE より前に返す引数やフラグの誤りも含めて、narikiri 自身の失敗にする。
+func exitCode(c *cobra.Command, err error) int {
+	var ce *codedError
+	switch {
+	case errors.As(err, &ce):
+		return ce.code
+	case c == runCmd:
+		return exitNarikiri
+	}
+	return 1
 }
 
 func init() {
