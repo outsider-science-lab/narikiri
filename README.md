@@ -97,9 +97,12 @@ AI エージェントの環境変数に次の値を入れておくと、付け�
 
 | 止まった操作 | 続け方 |
 |---|---|
-| `rebase`・`pull --rebase` | `git rebase --abort` で戻してから、`narikiri run` を付けてやり直す |
+| 始めたばかりの `rebase`・`pull --rebase` | `git rebase --abort` で戻してから、`narikiri run` を付けてやり直す |
 | `cherry-pick` | `narikiri run` を付けて `git cherry-pick --continue` |
-| `revert` | 取り消す変更がステージに残っているので、`narikiri run` を付けて `git commit --no-edit` |
+| `revert` | 取り消す変更がステージに残っているので、`narikiri run` を付けて `git commit --no-edit`。複数のコミットを指定していたら、続けて `git revert --continue` も同じように付けて実行する |
+
+競合を直した後の `git rebase --continue` で付け忘れたときは、`--abort` しない（直した内容が消える）。
+`narikiri run` を付けて `--continue` をやり直す。
 
 次のものは塞げず、手元の設定がそのまま使われる。
 
