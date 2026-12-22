@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -81,13 +82,7 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 		return nil, err
 	}
 
-	plan, err := resolvePlan(name, gitLocation(argv)...)
-	if plan != nil && plan.NoTarget {
-		if t := targetFromArgv(argv); t.IsForge() {
-			plan = forge.Resolve(plan.Character, t)
-			err = nil
-		}
-	}
+	plan, err := resolvePlan(name, argv)
 	if plan == nil {
 		return nil, err
 	}
@@ -116,6 +111,16 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 	// gh は手元の操作ではないので、待たせてもトークンを取りに行く。
 	plan.NeedsToken = commandName(argv) == "gh"
 	env, tokenErr := plan.Env(ctx(), cache)
+	var noApp *forge.NoAppError
+	if errors.As(tokenErr, &noApp) && !hasTargetFlags() {
+		if origin, originEnv := envFromOrigin(plan, argv, cache); origin != nil {
+			fmt.Fprintf(warn, "narikiri: %s に App が無いので、origin（%s）のトークンで実行する。公開の情報は読める。書き込みには、%s に App が要る\n",
+				noApp.Owner, origin.Target.Owner, noApp.Owner)
+			plan, env, tokenErr = origin, originEnv, nil
+		} else if targetFromArgv(argv).IsForge() {
+			tokenErr = fmt.Errorf("%w。公開の情報を読むだけなら、--host %s --repo <App のある owner>/<repo> を渡す", tokenErr, plan.Target.Host)
+		}
+	}
 	// ssh の関門も git の設定も、トークンを用意できなくても要る。下の分岐より後に置くと、そのときだけ人間の認証で通ってしまう。
 	if err := putSSHGate(env, name, nonForgeOrigins(remotes), gitOpts); err != nil {
 		return nil, err
@@ -146,35 +151,135 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 	return env, nil
 }
 
-// targetFromArgv は、gh / fgj に渡した -R / --repo から宛先を読む。
-// 読めなければ空の Target を返す。fgj は、ホストが -R にも --hostname にも無ければ推測しない。
+// envFromOrigin は、コマンドに書いた宛先 plan の owner に App が無いとき、代わりに使う origin の Plan と環境変数を返す。
+// 使えるのは、origin が同じホストの別の owner で、そのトークンを取れるときだけ。使えなければ nil を返す。
 //
-// 使うのは、ほかに宛先が無いときだけ。
+// GitHub のリポジトリの中から、App の無い owner の公開リポジトリを読めるようにするため。
+// トークンを渡すホストは変わらない。
+func envFromOrigin(plan *forge.Plan, argv []string, cache *tokencache.Cache) (*forge.Plan, map[string]string) {
+	t, _, err := remote.FromGit(gitLocation(argv)...)
+	if err != nil || t.Host != plan.Target.Host || strings.EqualFold(t.Owner, plan.Target.Owner) {
+		return nil, nil
+	}
+	origin := forge.Resolve(plan.Character, t)
+	origin.NeedsToken = plan.NeedsToken
+	env, err := origin.Env(ctx(), cache)
+	if err != nil {
+		return nil, nil
+	}
+	return origin, env
+}
+
+// targetFromArgv は、直接実行する gh / fgj の引数に書いた宛先を読む。読めなければ空の Target を返す。
+//
+// origin より優先するので、確実に読める形だけを読む。書かれているかもしれないホストを
+// 広く拾うのは checkHostMismatch の役目。
 func targetFromArgv(argv []string) remote.Target {
-	var host string
+	if i := slices.Index(argv, "--"); i >= 0 {
+		argv = argv[:i] // ここから後はオプションではない
+	}
 	switch commandName(argv) {
 	case "gh":
-		host = "github.com" // gh の既定。forge.Env が GH_HOST でも同じホストに固定する
+		return ghTarget(argv)
 	case "fgj":
-	default:
-		return remote.Target{}
+		return remote.Target{Host: fgjHost(argv)}
+	}
+	return remote.Target{}
+}
+
+// ghTarget は、gh の引数から宛先を読む。GitHub のトークンは owner ごとに違うので、owner まで読めたものだけを返す。
+func ghTarget(argv []string) remote.Target {
+	host := "github.com" // gh の既定。forge.Env が GH_HOST でも同じホストに固定する
+	for i := range argv {
+		if v, ok := flagValue(argv, i, "--hostname"); ok && v != "" {
+			host = v
+		}
 	}
 
-	var repo string
+	var t remote.Target
 	for i, a := range argv {
-		if a == "--" {
-			break // ここから後はオプションではない
+		repo, ok := repoFlagValue(argv, i, targetRepoFlag)
+		switch {
+		case ok:
+		case i >= 2 && argv[1] == "api" && argv[i-1] != "--input":
+			repo = apiRepo(a)
+		case i == 3 && argv[1] == "repo" && (argv[2] == "view" || argv[2] == "clone"):
+			repo = a
 		}
-		if v, ok := flagValue(argv, i, "--hostname"); ok {
-			host = v
-		} else if v, ok := repoFlagValue(argv, i); ok {
-			repo = v
+		// 形の合わない値は飛ばす。-b "-R を直す" のような本文が、先に読めた宛先を消さないように。
+		if r := parseGHRepo(host, repo); r.IsForge() {
+			t = r
 		}
 	}
-	if h := repoHost(repo); h != "" {
+	return t
+}
+
+// apiRepo は、gh api に渡した [/]repos/<owner>/<repo>… の <owner>/<repo> を返す。その形でなければ空。
+func apiRepo(endpoint string) string {
+	path, _, _ := strings.Cut(strings.TrimPrefix(endpoint, "/"), "?")
+	parts := strings.Split(path, "/")
+	if len(parts) < 3 || parts[0] != "repos" {
+		return ""
+	}
+	return parts[1] + "/" + parts[2]
+}
+
+// parseGHRepo は、gh が受け付けるリポジトリの書き方（OWNER/REPO、HOST/OWNER/REPO、URL）を読む。
+// ホストが無ければ host を使う。
+func parseGHRepo(host, repo string) remote.Target {
+	if strings.HasPrefix(repo, "-") {
+		return remote.Target{}
+	}
+	if strings.Contains(repo, "://") || strings.Contains(repo, "@") {
+		t := remote.Parse(repo)
+		host, repo = t.Host, t.Owner+"/"+t.Repo
+	} else if h := repoHost(repo); h != "" {
 		host, repo = h, strings.TrimPrefix(repo, h+"/")
 	}
-	return remote.FromCredential(host, repo)
+	return remote.FromCredential(normalizeHost(host), repo)
+}
+
+// fgjHost は、fgj の引数に書いたホストを返す。無ければ空。推測はしない。
+// Forgejo のトークンはホストだけで決まるので、owner は読まない。
+func fgjHost(argv []string) string {
+	// 食い違いは checkHostMismatch が止める。どれを選んでも、渡すトークンはそのホストのもの。
+	var fromRepo, fromFlag, fromURL string
+	for i, a := range argv {
+		if v, ok := repoFlagValue(argv, i, targetRepoFlag); ok {
+			host := repoHost(v)
+			fromRepo = cmp.Or(validHost(host, strings.TrimPrefix(v, host+"/")), fromRepo)
+		} else if v, ok := flagValue(argv, i, "--hostname"); ok {
+			fromFlag = cmp.Or(validHost(v, "owner/repo"), fromFlag)
+		} else if i >= 2 && argv[1] == "api" {
+			fromURL = cmp.Or(validHost(urlHost(a), "owner/repo"), fromURL)
+		}
+	}
+	return cmp.Or(fromRepo, fromFlag, fromURL)
+}
+
+// validHost は、host と path（owner/repo）が正しい文字だけなら、正規化した host を返す。
+// ポートが違えば別のサーバーなので、ポートは落とさない。
+func validHost(host, path string) string {
+	host = normalizeHost(host)
+	if !remote.FromCredential(host, path).IsForge() {
+		return ""
+	}
+	return host
+}
+
+// normalizeHost は、コマンドに書かれたホストを、設定やほかのホストと比べられる形に揃える。
+func normalizeHost(host string) string {
+	return strings.ToLower(strings.TrimRight(host, "/"))
+}
+
+// urlHost は、http(s) の URL のホストを、ポートなども含めて書いてあるとおりに返す。URL でなければ空。
+func urlHost(s string) string {
+	if !strings.HasPrefix(s, "https://") && !strings.HasPrefix(s, "http://") {
+		return ""
+	}
+	_, rest, _ := strings.Cut(s, "://")
+	host, _, _ := strings.Cut(rest, "/")
+	return host
 }
 
 // flagValue は、argv[i] が長いオプション name なら、その値を返す。値は "=" でつなぐか、次の引数に書く。
@@ -192,11 +297,12 @@ func flagValue(argv []string, i int, name string) (string, bool) {
 }
 
 // repoFlagValue は、argv[i] が gh / fgj の -R / --repo なら、その値を返す。
-func repoFlagValue(argv []string, i int) (string, bool) {
+// short は、短いほうの書き方（targetRepoFlag か shortRepoFlag）。
+func repoFlagValue(argv []string, i int, short *regexp.Regexp) (string, bool) {
 	if v, ok := flagValue(argv, i, "--repo"); ok {
 		return v, true
 	}
-	m := shortRepoFlag.FindStringSubmatch(argv[i])
+	m := short.FindStringSubmatch(argv[i])
 	if m == nil {
 		return "", false
 	}
@@ -206,8 +312,11 @@ func repoFlagValue(argv []string, i int) (string, bool) {
 	return m[1], true
 }
 
-// commandName は、実行するコマンドの名前をディレクトリと .exe を除いて返す。
+// commandName は、実行するコマンドの名前をディレクトリと .exe を除いて返す。argv が空なら空。
 func commandName(argv []string) string {
+	if len(argv) == 0 {
+		return ""
+	}
 	return strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe")
 }
 
@@ -295,11 +404,10 @@ func checkHostMismatch(resolved string, argv []string) error {
 		var host string
 		if v, ok := flagValue(argv, i, "--hostname"); ok {
 			host = v
-		} else if v, ok := repoFlagValue(argv, i); ok && isFgj {
+		} else if v, ok := repoFlagValue(argv, i, shortRepoFlag); ok && isFgj {
 			host = repoHost(v)
-		} else if isFgjAPI && (strings.HasPrefix(a, "https://") || strings.HasPrefix(a, "http://")) {
-			_, rest, _ := strings.Cut(a, "://")
-			host, _, _ = strings.Cut(rest, "/")
+		} else if isFgjAPI {
+			host = urlHost(a)
 		}
 		if host != "" && host != resolved {
 			return fmt.Errorf(
@@ -312,7 +420,11 @@ func checkHostMismatch(resolved string, argv []string) error {
 	return nil
 }
 
-// shortRepoFlag は gh / fgj の -R。-R<値>、-R=<値>、-dR のようにほかの短いオプションとまとめた形にも当たる。
+// targetRepoFlag は、宛先を読むときの -R。-R、-R<値>、-R=<値> と、-dR のように R で終わるまとめ書きに当たる。
+// R の後ろにも続くまとめ書き（-bRelease/notes など）は、ほかのオプションの値と見分けられないので当てない。
+var targetRepoFlag = regexp.MustCompile(`^-(?:[a-z]*R|R=?(.+))$`)
+
+// shortRepoFlag は、checkHostMismatch が見る -R。まとめ書きは、値が続いていても当てる。
 var shortRepoFlag = regexp.MustCompile(`^-[a-z]*R=?(.*)$`)
 
 // repoHost は [HOST/]OWNER/REPO の HOST を返す。書かれていなければ空。

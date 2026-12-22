@@ -46,6 +46,10 @@ func TestIsForge(t *testing.T) {
 	if Parse("backup:/srv/git/outsider-science-lab/narikiri").IsForge() {
 		t.Error("backup: の絶対パスはフォージ扱いしてはいけない")
 	}
+	// Forgejo のトークンはホストだけで決まる。
+	if !(Target{Host: "code.ledyba.org"}).IsForge() {
+		t.Error("ホストだけが分かっている宛先も、フォージとして扱うべき")
+	}
 }
 
 // isolateGit は、ユーザーやシステムの git 設定がテストに混ざらないようにする。

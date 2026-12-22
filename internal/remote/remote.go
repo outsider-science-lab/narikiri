@@ -10,16 +10,15 @@ import (
 	"strings"
 )
 
-// Target は origin から読み取れた宛先。
-// フォージとして解釈できなかった場合は Host が空になる。
+// Target は宛先。フォージとして解釈できなかった場合は Host が空になる。
 type Target struct {
 	Host  string // 例 "github.com", "code.ledyba.org"。フォージでなければ空
-	Owner string
+	Owner string // ホストしか分からなければ、Owner と Repo は空。Forgejo のトークンはホストだけで選べる
 	Repo  string
 }
 
-// IsForge は、この宛先がフォージ上のリポジトリとして解決できたかを返す。
-func (t Target) IsForge() bool { return t.Host != "" && t.Owner != "" }
+// IsForge は、この宛先がフォージとして解決できたかを返す。
+func (t Target) IsForge() bool { return t.Host != "" }
 
 // FromGit は origin の URL を読んで解析する。
 //

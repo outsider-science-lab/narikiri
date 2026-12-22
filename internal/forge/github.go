@@ -39,6 +39,13 @@ const (
 	authWait  = 30 * time.Second // 認証が要る操作
 )
 
+// NoOwnerError は、owner が分からず、GitHub のトークンを選べないことを表す。
+type NoOwnerError struct{ Host string }
+
+func (e *NoOwnerError) Error() string {
+	return fmt.Sprintf("owner が分からないので、%s のトークンを選べない（--repo <owner>/<repo> も渡す）", e.Host)
+}
+
 // NoAppError は、owner に App がインストールされていないことを表す。
 type NoAppError struct {
 	Character   string
@@ -178,7 +185,7 @@ func failureHint(status int, err error) string {
 func githubToken(ctx context.Context, p *Plan, cache *tokencache.Cache, needsToken bool) (string, error) {
 	character, host, owner := p.Character.Name, p.Target.Host, p.Target.Owner
 	if owner == "" {
-		return "", fmt.Errorf("%s のどの owner のトークンか分からない（--repo <owner>/<repo> を渡す）", host)
+		return "", &NoOwnerError{Host: host}
 	}
 	tok, cacheErr := cache.Get(character, host, owner)
 	if tok != "" {

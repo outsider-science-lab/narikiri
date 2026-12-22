@@ -5,6 +5,9 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/outsider-science-lab/narikiri/internal/config"
+	"github.com/outsider-science-lab/narikiri/internal/forge"
 )
 
 var resolveCmd = &cobra.Command{
@@ -16,7 +19,7 @@ var resolveCmd = &cobra.Command{
 確かめるためのもので、値を端末に残さずに済む。`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		plan, err := resolvePlan(args[0])
+		plan, err := resolvePlan(args[0], nil)
 		if plan == nil {
 			return err
 		}
@@ -43,8 +46,11 @@ var resolveCmd = &cobra.Command{
 			fmt.Fprintf(out, "\n注意: %v\n", err)
 		}
 		if plan.Target.IsForge() && plan.Forge == nil {
-			fmt.Fprintf(out, "\n注意: %s は %s の設定を持っていない（`narikiri setup %s --host %s`）\n",
+			fmt.Fprintf(out, "\n注意: %s は %s の設定を持っていない（`narikiri setup %s --host %s`。フォージの別名なら、本来のホストの HTTPS の URL を使う）\n",
 				plan.Character.Name, plan.Target.Host, plan.Character.Name, plan.Target.Host)
+		}
+		if plan.Kind() == config.KindGitHubApp && plan.Target.Owner == "" {
+			fmt.Fprintf(out, "\n注意: %v\n", &forge.NoOwnerError{Host: plan.Target.Host})
 		}
 		return nil
 	},

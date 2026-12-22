@@ -85,12 +85,12 @@ func addTargetFlags(c *cobra.Command) {
 }
 
 // resolvePlan はキャラクターを読み、宛先を決めて Plan を組む。ネットワークには触らない。
-// gitOpts は origin を読むリポジトリを選ぶ git のオプション（remote.FromGit を参照）。
+// argv は run で実行するコマンド。ほかのサブコマンドでは nil。
 //
 // origin から宛先を決められないときは、その理由と一緒に、宛先の無い Plan も返す。
 // 宛先が無くても続けられる run と resolve は、これを使う。
 // 設定やフラグの誤りでは、Plan は nil になる。
-func resolvePlan(name string, gitOpts ...string) (*forge.Plan, error) {
+func resolvePlan(name string, argv []string) (*forge.Plan, error) {
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return nil, err
@@ -100,24 +100,32 @@ func resolvePlan(name string, gitOpts ...string) (*forge.Plan, error) {
 		return nil, err
 	}
 
-	var t remote.Target
-	noTarget := false
-	if flagRepo != "" || flagHost != "" {
-		if t, err = targetFromFlags(gitOpts); err != nil {
-			return nil, err
-		}
-	} else {
-		var url string
-		t, url, err = remote.FromGit(gitOpts...)
-		noTarget = url == ""
+	t, err := resolveTarget(argv)
+	if err != nil && hasTargetFlags() {
+		return nil, err
 	}
 	plan := forge.Resolve(c, t)
-	plan.NoTarget = noTarget
 	if err != nil {
 		return plan, fmt.Errorf("宛先を決められない（gh / fgj の宛先は、-R などでコマンドに書くか、--host と --repo で渡す）: %w", err)
 	}
 	return plan, nil
 }
+
+// resolveTarget は、--host / --repo、コマンドに書いた宛先、origin の順に、最初に決まった宛先を返す。
+func resolveTarget(argv []string) (remote.Target, error) {
+	gitOpts := gitLocation(argv)
+	if hasTargetFlags() {
+		return targetFromFlags(gitOpts)
+	}
+	if t := targetFromArgv(argv); t.IsForge() {
+		return t, nil
+	}
+	t, _, err := remote.FromGit(gitOpts...)
+	return t, err
+}
+
+// hasTargetFlags は、--host か --repo を渡されたかを返す。
+func hasTargetFlags() bool { return flagRepo != "" || flagHost != "" }
 
 func targetFromFlags(gitOpts []string) (remote.Target, error) {
 	t := remote.Target{Host: flagHost}

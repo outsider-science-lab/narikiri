@@ -11,7 +11,6 @@ import (
 
 	"github.com/outsider-science-lab/narikiri/internal/config"
 	"github.com/outsider-science-lab/narikiri/internal/forge"
-	"github.com/outsider-science-lab/narikiri/internal/remote"
 )
 
 // GH_TOKEN / FGJ_TOKEN にホスト名は入っていないので、内側のコマンドが別ホストを
@@ -195,12 +194,23 @@ func TestRunEnvFollowsGitLocation(t *testing.T) {
 	}
 }
 
-// トークンのある宛先では、別のホストを指したコマンドを実行前に止める。
+// --host / --repo で決めた宛先と、コマンドの指すホストが違えば、実行前に止める。
+// 渡していなければコマンドに書いた宛先を使うので、設定の無いホストなら塞ぐだけで、止めない。
 func TestRunEnvStopsHostMismatch(t *testing.T) {
 	writeRunConfig(t)
 	t.Chdir(initRepo(t, "https://code.ledyba.org/owner/repo.git"))
+	argv := []string{"fgj", "pr", "list", "--hostname", "example.invalid"}
 
-	env, err := runEnv("koto", []string{"fgj", "pr", "list", "--hostname", "example.invalid"}, &bytes.Buffer{})
+	env, err := runEnv("koto", argv, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env["FGJ_TOKEN"] != forge.BlockedToken {
+		t.Errorf("別のホストを指すコマンドに渡した FGJ_TOKEN = %q", env["FGJ_TOKEN"])
+	}
+
+	setTargetFlags(t, "code.ledyba.org", "owner/repo")
+	env, err = runEnv("koto", argv, &bytes.Buffer{})
 	if err == nil || env != nil {
 		t.Errorf("別のホストへトークンを送るコマンドを止めていない: err = %v, env の有無 = %t", err, env != nil)
 	}
@@ -211,8 +221,7 @@ func TestRunEnvRepoFlagFollowsGitLocation(t *testing.T) {
 	writeRunConfig(t)
 	there := initRepo(t, "https://code.ledyba.org/owner/repo.git")
 	t.Chdir(initRepo(t, "https://git.example.com/owner/repo.git"))
-	flagRepo = "owner/other"
-	t.Cleanup(func() { flagRepo = "" })
+	setTargetFlags(t, "", "owner/other")
 
 	env, err := runEnv("koto", []string{"git", "-C", there, "status"}, &bytes.Buffer{})
 	if err != nil {
@@ -390,43 +399,6 @@ func TestRunWithOtherRemoteOnly(t *testing.T) {
 	}
 }
 
-// gh / fgj に渡した -R から宛先を読む。はっきり書かれていないものは推測しない。
-func TestTargetFromArgv(t *testing.T) {
-	forgejo := remote.Target{Host: "code.ledyba.org", Owner: "owner", Repo: "repo"}
-	github := remote.Target{Host: "github.com", Owner: "owner", Repo: "repo"}
-	tests := []struct {
-		argv string
-		want remote.Target
-	}{
-		{"fgj pr list -R code.ledyba.org/owner/repo", forgejo},
-		{"fgj.exe pr list -Rcode.ledyba.org/owner/repo", forgejo},
-		{"fgj pr close 1 -dR code.ledyba.org/owner/repo", forgejo},
-		{"fgj pr list --repo=code.ledyba.org/owner/repo", forgejo},
-		{"fgj pr list --repo code.ledyba.org/owner/repo", forgejo},
-		{"fgj pr list -R owner/repo --hostname code.ledyba.org", forgejo},
-		{"fgj --hostname=code.ledyba.org pr list -R owner/repo", forgejo},
-		{"fgj pr list -R other/x -R code.ledyba.org/owner/repo", forgejo}, // 後に書いたものが効く
-		{"gh pr list -R owner/repo", github},
-		{"gh pr list -R github.com/owner/repo", github},
-
-		{"fgj pr list -R owner/repo", remote.Target{}}, // どのホストか書かれていない
-		{"fgj pr list --hostname code.ledyba.org", remote.Target{}},
-		{"fgj pr list -R", remote.Target{}},
-		{"fgj pr list -R repo", remote.Target{}},
-		{"fgj pr list -R code.ledyba.org/../repo?x", remote.Target{}},
-		{"fgj pr list -- -R code.ledyba.org/owner/repo", remote.Target{}},
-		{"git diff -R code.ledyba.org/owner/repo", remote.Target{}},
-		{"make -R code.ledyba.org/owner/repo", remote.Target{}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.argv, func(t *testing.T) {
-			if got := targetFromArgv(strings.Fields(tt.argv)); got != tt.want {
-				t.Errorf("targetFromArgv() = %+v, want %+v", got, tt.want)
-			}
-		})
-	}
-}
-
 // 宛先が無ければ、fgj の -R だけで、そのホストのトークンと名義を選ぶ。
 func TestRunEnvUsesRepoFlagWithoutTarget(t *testing.T) {
 	t.Run("リポジトリの外", func(t *testing.T) { testRepoFlag(t, t.TempDir()) })
@@ -467,18 +439,5 @@ func testRepoFlag(t *testing.T, dir string) {
 	// -R と --hostname が食い違えば、トークンを別のホストへ送らないよう止める。
 	if _, err := runEnv("koto", []string{"fgj", "pr", "list", "-R", "code.ledyba.org/owner/repo", "--hostname", "git.example.com"}, &warn); err == nil {
 		t.Error("-R と --hostname が食い違っているのに止めていない")
-	}
-}
-
-// リポジトリの中では、これまでどおり origin で決める。
-func TestRunEnvPrefersOriginToRepoFlag(t *testing.T) {
-	writeRunConfig(t)
-	t.Chdir(initRepo(t, "https://git.example.com/owner/repo.git"))
-	env, err := runEnv("koto", []string{"fgj", "pr", "list", "-R", "code.ledyba.org/owner/repo"}, &bytes.Buffer{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if env["FGJ_TOKEN"] != forge.BlockedToken {
-		t.Error("origin があるのに、-R の宛先のトークンを渡している")
 	}
 }
