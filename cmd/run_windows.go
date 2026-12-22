@@ -97,6 +97,7 @@ func setJobLimits(job windows.Handle, flags uint32) error {
 //
 // 引数の分け方が独自の相手は、囲むと引用符まで受け取るので、既定の形のままにする。
 func commandLine(path string, args []string) string {
+	path = strings.TrimRight(path, ". ") // Windows は、名前の末尾の . と空白を無いものとして扱う
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".cmd", ".bat":
 		return ""
@@ -116,7 +117,13 @@ func commandLine(path string, args []string) string {
 		return ""
 	}
 
-	line := []string{syscall.EscapeArg(args[0])}
+	argv0 := syscall.EscapeArg(args[0])
+	if strings.Contains(args[0], "'") {
+		// MSYS のプログラムは、argv[0] の ' も引用符と読む。argv[0] の " は、どの相手も取り除くだけで、
+		// ファイルの名前には入らないので、\ を書き換えずに囲む。
+		argv0 = `"` + args[0] + `"`
+	}
+	line := []string{argv0}
 	for _, a := range args[1:] {
 		line = append(line, quoteArg(a))
 	}

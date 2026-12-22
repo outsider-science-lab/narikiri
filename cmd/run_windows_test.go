@@ -158,9 +158,9 @@ func TestRunKeepsCommandLineForCmd(t *testing.T) {
 	dir := initRepo(t, "https://code.ledyba.org/owner/repo.git")
 	args := []string{"*.md", "{x}", "a@b", "it's", "~", `a"b`, "a b", ""}
 
-	for _, name := range []string{"echo.cmd", "echo.bat"} {
+	for _, name := range []string{"echo.cmd", "echo.bat", "echo.bat "} {
 		script := filepath.Join(dir, name)
-		if err := os.WriteFile(script, []byte("@echo %*\r\n"), 0o700); err != nil {
+		if err := os.WriteFile(strings.TrimSpace(script), []byte("@echo %*\r\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		want, err := exec.Command(script, args...).Output()
@@ -168,7 +168,7 @@ func TestRunKeepsCommandLineForCmd(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := runOutput(t, dir, append([]string{script}, args...)...); got != string(want) {
-			t.Errorf("%s の出力 = %q, want %q", name, got, want)
+			t.Errorf("%q の出力 = %q, want %q", name, got, want)
 		}
 	}
 	if got := runOutput(t, dir, "cmd", "/c", "echo", "a@b", "{x}"); got != "a@b {x}\r\n" {
@@ -192,6 +192,30 @@ func TestCommandLineNoglob(t *testing.T) {
 	}
 }
 
+// MSYS のプログラムは、argv[0] の ' も引用符と読む。囲まないと、後ろの引数をすべて飲み込む。
+func TestRunFromDirectoryWithApostrophe(t *testing.T) {
+	t.Setenv("MSYS", "")
+	writeRunConfig(t)
+	dir := filepath.Join(t.TempDir(), "it's")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Dir(gitBashes(t)[0])
+	for _, name := range []string{"printf.exe", "msys-2.0.dll", "msys-intl-8.dll", "msys-iconv-2.dll"} {
+		buf, err := os.ReadFile(filepath.Join(bin, name))
+		if err != nil {
+			t.Skip(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), buf, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := initRepo(t, "https://code.ledyba.org/owner/repo.git")
+	if got := runOutput(t, repo, filepath.Join(dir, "printf.exe"), "[%s]", "a b", "it's"); got != "[a b][it's]" {
+		t.Errorf("printf の出力 = %q, want %q", got, "[a b][it's]")
+	}
+}
+
 func TestCommandLine(t *testing.T) {
 	t.Setenv("MSYS", "")
 	tests := []struct{ path, want string }{
@@ -208,6 +232,8 @@ func TestCommandLine(t *testing.T) {
 		{`C:\npm\npm.cmd`, ""},
 		{`C:\npm\NPM.CMD`, ""},
 		{`C:\bin\x.bat`, ""},
+		{`C:\bin\x.bat `, ""},
+		{`C:\bin\x.bat.`, ""},
 	}
 	for _, tt := range tests {
 		if got := commandLine(tt.path, []string{"x", "*", "a", "a b", `a"b\`}); got != tt.want {
