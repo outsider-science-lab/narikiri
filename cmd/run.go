@@ -145,7 +145,7 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 		fmt.Fprintf(warn, "narikiri: 警告: %v\nnarikiri: 名義だけを付けて実行する。%s\n", tokenErr, note)
 		return env, nil
 	}
-	if err := checkHostMismatch(plan.Target.Host, argv); err != nil {
+	if err := checkHostMismatch(plan, argv); err != nil {
 		return nil, err
 	}
 	return env, nil
@@ -391,72 +391,108 @@ func mergeEnv(environ []string, env map[string]string) []string {
 //
 // targetFromArgv と違い、宛先かもしれないものを広く拾う。-- の後ろも見る。
 //
-// resolved が空のときは検査しない。渡るのは forge.BlockedToken だけで、漏れるものが無い。
-func checkHostMismatch(resolved string, argv []string) error {
+// 宛先のホストが無いときは検査しない。渡るのは forge.BlockedToken だけで、漏れるものが無い。
+func checkHostMismatch(plan *forge.Plan, argv []string) error {
+	resolved := plan.Target.Host
 	if resolved == "" {
 		return nil
 	}
-	mismatch := func(source, host string) error {
-		if host == "" || normalizeHost(host) == normalizeHost(resolved) {
-			return nil
-		}
-		return fmt.Errorf(
-			"%[1]s は %[2]s を指しているが、宛先は %[3]s に決まっている。"+
-				"このまま実行すると %[3]s のトークンを %[2]s へ送ってしまうので止めた"+
-				"（--host / --repo を付けているなら、コマンドの宛先と揃えるか外す。付けていないなら --host %[2]s --repo <owner>/<repo> を渡す）",
-			source, host, resolved)
-	}
 
 	// -R や URL は、git diff や grep などでは別の意味になるので、gh / fgj を直接実行するときだけ見る。
-	isGH, isFgj := commandName(argv) == "gh", commandName(argv) == "fgj"
-	if !isGH && !isFgj {
+	isGH, isFgj := mentionsCLI(filepath.Base(argv[0]))
+	direct := isGH || isFgj
+	if !direct {
 		// env や timeout から起動する gh / fgj。それより前の --hostname は、docker run などのもの。
 		i := slices.IndexFunc(argv, func(a string) bool {
-			name := commandName([]string{a})
-			return name == "gh" || name == "fgj"
+			gh, fgj := mentionsCLI(a)
+			return gh || fgj
 		})
 		if i < 0 {
 			return nil
 		}
 		argv = argv[i:]
+		for _, a := range argv {
+			gh, fgj := mentionsCLI(a)
+			isGH, isFgj = isGH || gh, isFgj || fgj
+		}
 	}
-	// PR の本文などに書いた URL を宛先と取り違えないよう、URL は api のときだけ見る。
-	isFgjAPI := isFgj && slices.Contains(argv, "api")
 
-	for i, a := range argv {
-		var host string
-		if v, ok := flagValue(argv, i, "--hostname"); ok {
-			host = v
-		} else if v, ok := repoFlagValue(argv, i, shortRepoFlag); ok && isFgj {
-			host = repoHost(v)
-		} else if ok && isGH {
-			host = gheHost(v)
-		} else if isGH {
-			host = gheHost(a)
-		} else if isFgjAPI {
-			host = urlHost(a)
+	mismatch := func(source, host string) error {
+		if host == "" || normalizeHost(host) == normalizeHost(resolved) {
+			return nil
 		}
-		if err := mismatch("コマンド", host); err != nil {
-			return err
+		harm := "%[2]s で使えるトークンは渡らず、このまま実行しても認証エラーになるので止めた"
+		if plan.Kind() == config.KindForgejo && isFgj || plan.Kind() == config.KindGitHubApp && isGH && ghTokenHost(host) != "" {
+			harm = "このまま実行すると %[3]s のトークンを %[2]s へ送ってしまうので止めた"
+		}
+		return fmt.Errorf(
+			"%[1]s %[2]s を指しているが、宛先は %[3]s に決まっている。"+harm+
+				"（`narikiri run` に --host / --repo を付けているなら、コマンドの宛先と揃えるか外す。"+
+				"付けていないなら、`narikiri run` に --host %[2]s --repo <owner>/<repo> を付ける）",
+			source, host, resolved)
+	}
+	// PR の本文などに書いた URL を宛先と取り違えないよう、fgj の URL は api のときだけ見る。
+	isAPI := slices.Contains(argv, "api")
+	for i, a := range argv {
+		var hosts []string
+		if v, ok := flagValue(argv, i, "--hostname"); ok {
+			hosts = append(hosts, v)
+		}
+		repo, _ := repoFlagValue(argv, i, shortRepoFlag)
+		if direct && isFgj {
+			hosts = append(hosts, repoHost(repo))
+			if isAPI {
+				hosts = append(hosts, urlHost(a))
+			}
+		}
+		if direct && isGH {
+			hosts = append(hosts, ghTokenHost(repo), ghTokenHost(a))
+		}
+		for _, host := range hosts {
+			if err := mismatch("コマンドは", host); err != nil {
+				return err
+			}
 		}
 	}
-	if isGH {
-		return mismatch("環境変数 GH_REPO", gheHost(os.Getenv("GH_REPO")))
+	if direct && isGH {
+		return mismatch("環境変数 GH_REPO は", ghTokenHost(os.Getenv("GH_REPO")))
 	}
 	return nil
 }
 
-// gheHost は、s の先頭（--name= と スキーム:// と user@ は飛ばす）が ghe.com のサブドメインなら、そのホストを返す。
-// github.com のほかに gh が GH_TOKEN を送るのは、ここだけ。ほかのホストには GH_ENTERPRISE_TOKEN を送り、それは塞いである。
-func gheHost(s string) string {
-	m := gheHostPrefix.FindStringSubmatch(s)
+// mentionsCLI は、引数 arg が gh / fgj を起動するものかもしれないかを返す。
+//
+// 名前だけを見る commandName と違い、fgj.cmd や fgj-dev のような名前と、bash -c 'fgj "$@"' のような
+// スクリプトにも当てる。取り違えても止まるだけだが、見落とすとトークンを別のホストへ送る。
+func mentionsCLI(arg string) (gh, fgj bool) {
+	if cliEnvName.MatchString(arg) {
+		return false, false
+	}
+	if !strings.ContainsAny(arg, " \t\r\n") {
+		arg = filepath.Base(arg) // 途中のディレクトリの名前には当てない
+	}
+	return ghName.MatchString(arg), strings.Contains(strings.ToLower(arg), "fgj")
+}
+
+var (
+	// ghName は、gh が前後の英字と続いていないものに当たる。ghc や high などには当てない。
+	ghName = regexp.MustCompile(`(?i)(?:^|[^a-z])gh(?:[^a-z]|$)`)
+	// cliEnvName は、docker run -e GH_TOKEN のように、gh / fgj に渡す環境変数を書いた引数。
+	cliEnvName = regexp.MustCompile(`^(?:-e|--env=)?(?:GH|FGJ)_(?:TOKEN|ENTERPRISE_TOKEN|HOST|HOSTNAME|REPO)(?:=\S*)?$`)
+)
+
+// ghTokenHost は、s の先頭が、github.com のほかに gh が GH_TOKEN を送るホスト（ghe.com のサブドメインと
+// github.localhost）なら、それを返す。先頭の --name=、-x=、スキーム://、user@ は飛ばす。
+// ほかのホストには GH_ENTERPRISE_TOKEN を送り、それは塞いである。
+func ghTokenHost(s string) string {
+	m := ghTokenHostPrefix.FindStringSubmatch(s)
 	if m == nil {
 		return ""
 	}
 	return m[1]
 }
 
-var gheHostPrefix = regexp.MustCompile(`(?i)^(?:--[a-z-]+=)?(?:[a-z+]+://)?(?:[^@/]*@)?([a-z0-9.-]+\.ghe\.com)(?:[:/?#]|$)`)
+var ghTokenHostPrefix = regexp.MustCompile(`(?i)^(?:--?[a-z-]+=)?(?:[a-z+]+://)?(?:[^@/]*@)?([a-z0-9.-]+\.ghe\.com|[a-z0-9.-]*github\.localhost)(?:[:/?#]|$)`)
 
 // targetRepoFlag は、宛先を読むときの -R。-R、-R<値>、-R=<値> と、-dR のように R で終わるまとめ書きに当たる。
 // R の後ろにも続くまとめ書き（-bRelease/notes など）は、ほかのオプションの値と見分けられないので当てない。

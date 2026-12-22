@@ -11,6 +11,7 @@ import (
 
 	"github.com/outsider-science-lab/narikiri/internal/config"
 	"github.com/outsider-science-lab/narikiri/internal/forge"
+	"github.com/outsider-science-lab/narikiri/internal/remote"
 )
 
 // GH_TOKEN / FGJ_TOKEN にホスト名は入っていないので、内側のコマンドが別ホストを
@@ -40,6 +41,8 @@ func TestCheckHostMismatch(t *testing.T) {
 			[]string{"fgj", "pr", "list", "-R=git.example.com/owner/repo"}, true},
 		{"ほかの短いオプションとまとめた -R でも止める", "code.ledyba.org",
 			[]string{"fgj", "pr", "close", "1", "-dR", "git.example.com/owner/repo"}, true},
+		{"まとめ書きの -R に値をつなげても止める", "code.ledyba.org",
+			[]string{"fgj", "pr", "close", "1", "-dRgit.example.com/owner/repo"}, true},
 		{"fgj api に別のホストの URL を渡したら止める", "code.ledyba.org",
 			[]string{"fgj", "api", "-X", "GET", "https://git.example.com/api/v1/user"}, true},
 		{"ポートが違えば別のサーバーなので止める", "code.ledyba.org",
@@ -92,6 +95,12 @@ func TestCheckHostMismatch(t *testing.T) {
 			[]string{"gh", "repo", "view", "-b", "main", "x.ghe.com/owner/repo"}, true},
 		{"gh の長いオプションの値が ghe.com のテナントを指す", "github.com",
 			[]string{"gh", "issue", "develop", "1", "--branch-repo=x.ghe.com/owner/repo"}, true},
+		{"= を付けた短いオプションの値が ghe.com のテナントを指す", "github.com",
+			[]string{"gh", "repo", "sync", "-s=x.ghe.com/owner/repo"}, true},
+		{"github.localhost にも GH_TOKEN を送る", "github.com",
+			[]string{"gh", "pr", "list", "-R", "github.localhost/owner/repo"}, true},
+		{"つなげて書いた値が github.localhost を指す", "github.com",
+			[]string{"gh", "repo", "create", "-pgithub.localhost/owner/repo"}, true},
 		{"本文の途中の ghe.com は宛先ではない", "github.com",
 			[]string{"gh", "issue", "create", "-b", "詳細は https://x.ghe.com/owner/repo"}, false},
 		{"名前の終わりが似ているだけの別のホスト", "github.com",
@@ -104,11 +113,67 @@ func TestCheckHostMismatch(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := checkHostMismatch(tt.resolved, tt.argv)
+			err := checkHostMismatch(planFor(tt.resolved), tt.argv)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("checkHostMismatch() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// planFor は、トークンのある宛先 host の Plan を作る。host が空なら、宛先の無い Plan。
+func planFor(host string) *forge.Plan {
+	c := &config.Character{Forges: map[string]*config.Forge{
+		"github.com":      {Kind: config.KindGitHubApp},
+		"code.ledyba.org": {Kind: config.KindForgejo},
+	}}
+	return forge.Resolve(c, remote.Target{Host: host})
+}
+
+// gh / fgj と分かる名前なら、どう起動しても、別のホストを指す --hostname を止める。
+func TestCheckHostMismatchCLINames(t *testing.T) {
+	stop := [][]string{
+		{"fgj.cmd"}, {"fgj.BAT"}, {"fgj-dev"}, {"fgj_dev"}, {"fgj2"}, {"fgjdev"}, {"my-fgj"}, {filepath.Join("fgj tools", "fgj-dev.exe")},
+		{"gh.cmd"}, {"gh-dev"}, {"gh_2.101"}, {"my-gh"},
+		{"env", "X=1", "fgj.cmd"}, {"timeout", "30", "fgj-dev"}, {"timeout", "30", filepath.Join("my tools", "fgj.exe")},
+		{"env", "-S", "fgj pr list"}, {"bash", "-c", `fgj "$@"`, "_"}, {"docker", "run", "-e", "FGJ_TOKEN", "tools", "fgj-dev"},
+	}
+	pass := [][]string{
+		{"docker", "run"}, {"docker", "run", "-e", "GH_TOKEN"}, {"docker", "run", "-eFGJ_TOKEN"}, {"docker", "run", "--env=FGJ_TOKEN=x"},
+		{"ghc"}, {"git", "clone", "https://github.com/o/r"}, {"docker", "run", "-v", "/home/gh/data:/data"}, {"high"},
+	}
+	for want, argvs := range map[bool][][]string{true: stop, false: pass} {
+		for _, argv := range argvs {
+			argv = append(argv, "--hostname", "git.example.com")
+			if err := checkHostMismatch(planFor("code.ledyba.org"), argv); (err != nil) != want {
+				t.Errorf("%q: error = %v, want 止める = %v", argv, err, want)
+			}
+		}
+	}
+	// 直接実行するときは、-R と URL も見る。
+	for _, argv := range []string{"fgj.cmd pr list -R git.example.com/o/r", "fgj-dev api https://git.example.com/api/v1/user"} {
+		if err := checkHostMismatch(planFor("code.ledyba.org"), strings.Fields(argv)); err == nil {
+			t.Errorf("%s を止めていない", argv)
+		}
+	}
+}
+
+// トークンを送ってしまうと書くのは、本物のトークンがそのホストへ渡るときだけ。
+func TestCheckHostMismatchMessage(t *testing.T) {
+	const sends, blocked = "のトークンを", "認証エラーになる"
+	for _, tt := range []struct{ host, argv, want, noWant string }{
+		{"code.ledyba.org", "fgj pr list --hostname git.example.com", "code.ledyba.org " + sends + " git.example.com へ送ってしまう", blocked},
+		{"github.com", "gh api https://x.ghe.com/user", "github.com " + sends + " x.ghe.com へ送ってしまう", blocked},
+		{"code.ledyba.org", "gh api https://x.ghe.com/user", blocked, sends},
+		{"code.ledyba.org", "env gh api user --hostname github.com", blocked, sends},
+		{"github.com", "gh api user --hostname git.example.com", blocked, sends}, // GH_ENTERPRISE_TOKEN を送る。塞いである
+		{"github.com", "fgj api user --hostname code.ledyba.org", blocked, sends},
+	} {
+		err := checkHostMismatch(planFor(tt.host), strings.Fields(tt.argv))
+		if err == nil || !strings.HasPrefix(err.Error(), "コマンドは ") || !strings.Contains(err.Error(), "`narikiri run` に --host") ||
+			!strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), tt.noWant) {
+			t.Errorf("%s: error = %v, want %q を含み、%q を含まない", tt.argv, err, tt.want, tt.noWant)
+		}
 	}
 }
 
@@ -125,7 +190,7 @@ func TestCheckHostMismatchGHRepo(t *testing.T) {
 		{"x.ghe.com/owner/repo", "git status", false},
 	} {
 		t.Setenv("GH_REPO", tt.repo)
-		err := checkHostMismatch("github.com", strings.Fields(tt.argv))
+		err := checkHostMismatch(planFor("github.com"), strings.Fields(tt.argv))
 		if (err != nil) != tt.wantErr || err != nil && !strings.Contains(err.Error(), "GH_REPO") {
 			t.Errorf("GH_REPO=%s %s: error = %v, wantErr %v", tt.repo, tt.argv, err, tt.wantErr)
 		}

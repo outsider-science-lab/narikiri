@@ -326,6 +326,39 @@ func TestEnvFromOriginAfterMark(t *testing.T) {
 	}
 }
 
+// 戻した先の origin も、gh の直接の実行なので、覚え書きを信じずに問い合わせる。
+func TestRunEnvFallbackIgnoresMark(t *testing.T) {
+	writeRunConfig(t)
+	setGitHubTokens(t, func(req *http.Request) (*http.Response, error) {
+		body := `{"message":"Not Found"}`
+		status := http.StatusNotFound
+		switch req.URL.Path {
+		case "/repos/o1/repo/installation":
+			status, body = http.StatusOK, `{"id":1}`
+		case "/app/installations/1/access_tokens":
+			status, body = http.StatusCreated, `{"token":"ghs-new","expires_at":"`+time.Now().Add(time.Hour).Format(time.RFC3339)+`"}`
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})
+	cache, err := tokencache.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.PutMark("koto", "github.com", "o1", tokencache.Mark{Kind: tokencache.NoApp, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(initRepo(t, "https://github.com/o1/repo.git"))
+
+	var warn bytes.Buffer
+	env, err := runEnv("koto", []string{"gh", "api", "repos/cli/cli"}, &warn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env["GH_TOKEN"] != "ghs-new" {
+		t.Errorf("GH_TOKEN = %q, want 取り直した origin のもの\n%s", env["GH_TOKEN"], warn.String())
+	}
+}
+
 // owner が分からなければ、GitHub のトークンを選べない。問い合わせずに塞ぎ、足りないものを知らせる。
 func TestGitHubNeedsOwner(t *testing.T) {
 	writeRunConfig(t)
