@@ -24,9 +24,22 @@ func execCommand(path string, args []string, environ []string) error {
 	err := runCommand(path, args, environ)
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
-		os.Exit(ee.ExitCode())
+		os.Exit(shellExitCode(ee.ExitCode()))
 	}
 	return err
+}
+
+// shellExitCode は、シグナルで終わった MSYS のプログラムの終了コードを、シェルの $? と同じ 128 + 番号にする。
+// ほかの終了コードは変えない。
+//
+// MSYS のプログラムは、Windows の親には、シグナルの番号を 256 倍して返す（SIGINT なら 0x200）。
+// コアダンプを書いたときは、さらに 0x8000 が付く。
+// Git Bash は下の 8 ビットしか見ないので、そのまま返すと成功に見え、&& の後ろへ進む。
+func shellExitCode(code int) int {
+	if signal := code >> 8 & 0x7F; signal != 0 && 0 < code && code <= 0xFF00 && code&0xFF == 0 {
+		return 128 + signal
+	}
+	return code
 }
 
 // runCommand は、コマンドを起動して終了を待つ。defer を飛ばさないよう、この中では os.Exit を呼ばない。

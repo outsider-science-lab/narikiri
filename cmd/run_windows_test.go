@@ -462,6 +462,29 @@ func TestExecCommandLosesProcess(t *testing.T) {
 	}
 }
 
+// シグナルで終わった Git Bash のコマンドの終了コードは、Git Bash から直接呼んだときと同じになる。
+func TestRunSignaledExitCode(t *testing.T) {
+	writeRunConfig(t)
+	repo := initRepo(t, "https://code.ledyba.org/owner/repo.git")
+	bash := gitBashes(t)[0]
+	for script, want := range map[string]int{"kill -INT $$; sleep 1": 130, "kill -TERM $$; sleep 1": 143, "exit 42": 42} {
+		if got, stderr := narikiri(t, repo, nil, "run", "koto", "--", bash, "-c", script); got != want {
+			t.Errorf("%s: 終了コード = %#x, want %d\n%s", script, got, want, stderr)
+		}
+	}
+}
+
+func TestShellExitCode(t *testing.T) {
+	for code, want := range map[int]int{
+		0x100: 129, 0x200: 130, 0xf00: 143, 0x7f00: 255, 0x8b00: 139,
+		0: 0, 1: 1, 42: 42, 255: 255, 0x201: 0x201, 0x8000: 0x8000, 0x10200: 0x10200, 0xC000013A: 0xC000013A,
+	} {
+		if got := shellExitCode(code); got != want {
+			t.Errorf("shellExitCode(%#x) = %#x, want %#x", code, got, want)
+		}
+	}
+}
+
 // 割り込みでは、narikiri は先に終わらず、コマンドの終了を待って、その終了コードを返す。
 func TestRunWaitsForInterruptedCommand(t *testing.T) {
 	needConsole(t)
