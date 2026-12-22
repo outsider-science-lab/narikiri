@@ -12,6 +12,11 @@ narikiri run sakurai-koto -- fgj pr create
 `.git/config` にもグローバル設定にも書き込まないので、同じリポジトリを人間や
 他のエージェントが同時に触っても名義と認証が混ざらない。
 
+## インストール
+
+[GitHub のリリース](https://github.com/outsider-science-lab/narikiri/releases/latest)に、
+Linux・macOS・Windows のバイナリと入れ方がある。入れたあとは `narikiri selfupgrade` で最新リリースに更新できる。
+
 ## 宛先の判定
 
 `origin` の URL からホストと `owner/repo` を読み、ホストごとに認証を切り替える。
@@ -247,6 +252,7 @@ narikiri resolve sakurai-koto   # 宛先と名義の判定結果（トークン�
 narikiri token   sakurai-koto   # 認証トークンを出す（値が端末に残る）
 narikiri grant   sakurai-koto --repo <owner>/<repo>   # Forgejo の collaborator に追加
 narikiri list                   # キャラクターと設定済みホスト
+narikiri selfupgrade            # narikiri 自身を最新リリースに更新
 ```
 
 宛先の確認は `resolve` を使う。`token` は値がスクロールバックに残る。

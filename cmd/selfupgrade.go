@@ -14,8 +14,8 @@ var selfupgradeForce bool
 var selfupgradeCmd = &cobra.Command{
 	Use:   "selfupgrade",
 	Short: "narikiri 自身を最新リリースに更新する",
-	Long: `実行中の narikiri バイナリを、code.ledyba.org に置かれた最新リリースの
-バイナリ（narikiri-<tag>-<GOOS>-<GOARCH>）で置き換える。
+	Long: `実行中の narikiri バイナリを、GitHub（github.com/outsider-science-lab/narikiri）の
+最新リリースのバイナリ（narikiri-<tag>-<GOOS>-<GOARCH>）で置き換える。
 
 ダウンロードしたバイナリは SHA256SUMS との照合と、-v 出力にバージョンが
 含まれることの事前検証を済ませてから、実行中のバイナリと入れ替える。`,

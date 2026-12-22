@@ -5,7 +5,6 @@ package upgrade
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,7 +20,7 @@ import (
 
 const (
 	// defaultBaseURL はリリースの配布ホスト。リリース配布は無認証で取得できる。
-	defaultBaseURL = "https://code.ledyba.org"
+	defaultBaseURL = "https://github.com"
 	ownerRepo      = "outsider-science-lab/narikiri"
 )
 
@@ -103,25 +102,27 @@ func Run(opts Options) (*Result, error) {
 }
 
 // FetchLatest は最新リリースのタグ名を返す。
+//
+// GitHub の /releases/latest は /releases/tag/<tag> へ転送されるので、転送先の
+// URL からタグ名を読む。API（api.github.com）を使わないのは、無認証だと IP ごとに
+// 1時間60回までで、共有の回線や CI では他の利用者の分だけで使い切られうるため。
 func FetchLatest(ctx context.Context, client *http.Client, baseURL string) (string, error) {
-	resp, err := get(ctx, client, baseURL+"/api/v1/repos/"+ownerRepo+"/releases/latest")
+	resp, err := get(ctx, client, baseURL+"/"+ownerRepo+"/releases/latest")
 	if err != nil {
-		return "", fmt.Errorf("releases/latest の取得に失敗: %w", err)
+		return "", fmt.Errorf("最新リリースの確認に失敗: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("releases/latest の取得に失敗（HTTP %d）", resp.StatusCode)
+		return "", fmt.Errorf("最新リリースの確認に失敗（HTTP %d）", resp.StatusCode)
 	}
-	var rel struct {
-		TagName string `json:"tag_name"`
+	// resp.Request は転送をたどった最後のリクエスト。リリースが1つも無いときは
+	// /releases へ転送される。
+	path := resp.Request.URL.Path
+	_, tag, ok := strings.Cut(path, "/releases/tag/")
+	if !ok || tag == "" {
+		return "", fmt.Errorf("最新リリースが見つかりません（転送先 %s）", path)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-		return "", fmt.Errorf("releases/latest の読み取りに失敗: %w", err)
-	}
-	if rel.TagName == "" {
-		return "", fmt.Errorf("releases/latest に tag_name がありません")
-	}
-	return rel.TagName, nil
+	return tag, nil
 }
 
 // Download はリリース資産を取得する。資産が無い（404）ときはこの
