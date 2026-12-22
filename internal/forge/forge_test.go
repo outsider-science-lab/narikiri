@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -118,7 +119,7 @@ func TestEnvForgejo(t *testing.T) {
 	}
 
 	p := Resolve(c, remote.Target{Host: "code.ledyba.org", Owner: "outsider-science-lab", Repo: "narikiri"})
-	env, err := p.Env(t.Context(), cache, "!helper")
+	env, err := p.Env(t.Context(), cache)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,10 +137,14 @@ func TestEnvForgejo(t *testing.T) {
 	if env["GIT_AUTHOR_NAME"] != "koto" || env["GIT_COMMITTER_EMAIL"] != "koto@example.com" {
 		t.Errorf("名義が Forgejo のものになっていない: %v", env)
 	}
-	// 人間の資格情報が先に使われないよう、既存のヘルパー一覧を空でリセットしてから登録する。
-	if env["GIT_CONFIG_KEY_0"] != "credential.helper" || env["GIT_CONFIG_VALUE_0"] != "" ||
-		env["GIT_CONFIG_KEY_1"] != "credential.helper" || env["GIT_CONFIG_VALUE_1"] != "!helper" {
-		t.Errorf("credential.helper をリセットしてから登録していない: %v", env)
+}
+
+// 人間の資格情報が先に使われないよう、既存のヘルパー一覧を空でリセットしてから登録する。
+func TestCredentialConfig(t *testing.T) {
+	got := CredentialConfig("!helper")
+	want := []GitConfig{{"credential.helper", ""}, {"credential.helper", "!helper"}, {"credential.useHttpPath", "true"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("CredentialConfig() = %q, want %q", got, want)
 	}
 }
 
@@ -175,7 +180,7 @@ func TestEnvNeverLeavesTokenSlotEmpty(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env, err := Resolve(c, tt.target).Env(t.Context(), cache, "!helper")
+			env, err := Resolve(c, tt.target).Env(t.Context(), cache)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -222,7 +227,7 @@ func TestEnvWithoutTokenKeepsIdentityAndBlocksAuth(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env, tokenErr := Resolve(c, tt.target).Env(t.Context(), cache, "!helper")
+			env, tokenErr := Resolve(c, tt.target).Env(t.Context(), cache)
 			if tokenErr == nil || !strings.Contains(tokenErr.Error(), tt.wantErr) {
 				t.Errorf("tokenErr = %v, want %q を含むエラー", tokenErr, tt.wantErr)
 			}
@@ -266,7 +271,7 @@ func TestEnvLeavesSSHAlone(t *testing.T) {
 		{Host: "code.ledyba.org", Owner: "owner", Repo: "repo"},
 		remote.Parse("backup:/srv/git/outsider-science-lab/narikiri"),
 	} {
-		env, tokenErr := Resolve(c, target).Env(t.Context(), cache, "!helper")
+		env, tokenErr := Resolve(c, target).Env(t.Context(), cache)
 		if tokenErr != nil {
 			t.Fatalf("%+v: %v", target, tokenErr)
 		}

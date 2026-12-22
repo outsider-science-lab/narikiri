@@ -72,6 +72,11 @@ func init() {
 // ラッパーを外して実行するしかなくなり、人間の名義でコミットが残る。
 // 理由は warn に出す。標準出力は実行するコマンドのものなので混ぜない。
 func runEnv(name string, argv []string, warn io.Writer) (map[string]string, error) {
+	parentConfigs, err := parentGitConfigCount()
+	if err != nil {
+		return nil, err
+	}
+
 	plan, err := resolvePlan(name, gitLocation(argv)...)
 	if plan != nil && plan.NoTarget {
 		if t := targetFromArgv(argv); t.IsForge() {
@@ -97,7 +102,8 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 		return nil, err
 	}
 
-	env, tokenErr := plan.Env(ctx(), cache, helper)
+	env, tokenErr := plan.Env(ctx(), cache)
+	putGitConfig(env, parentConfigs, forge.CredentialConfig(helper))
 	if tokenErr != nil {
 		// 渡るのは forge.BlockedToken だけで漏れるものが無いので、宛先のずれは検査しない。
 		fmt.Fprintf(warn, "narikiri: 警告: %v\n"+

@@ -109,19 +109,33 @@ func (p *Plan) Credential(ctx context.Context, cache *tokencache.Cache) (user, t
 	return "", "", errors.New("フォージ上のリポジトリの URL として読めない")
 }
 
-// Env はコマンドに注入する環境変数を組み立てる。必要ならトークンを発行する。
+// GitConfig は、GIT_CONFIG_* で git に渡す設定 1 つ。
 //
 // git の設定は .git/config にもグローバル設定にも書かない。GIT_CONFIG_* で
 // このプロセス限定に閉じることで、同じリポジトリを人間や他のエージェントが
 // 同時に触っても名義と認証が混ざらない。
+type GitConfig struct{ Key, Value string }
+
+// CredentialConfig は、git の HTTPS の認証を helper だけに聞かせる設定を返す。並びの順に意味がある。
+//
+// GH_TOKEN / FGJ_TOKEN と違い、git の HTTPS の認証は、接続先が決まってから helper が選ぶ。
+func CredentialConfig(helper string) []GitConfig {
+	return []GitConfig{
+		// 空文字で既存の credential.helper 一覧をリセットする（人間の資格情報が使われるのを防ぐ）。
+		{"credential.helper", ""},
+		{"credential.helper", helper},
+		// これを立てないと、git はリポジトリのパスをヘルパーに渡さない。
+		// GitHub のトークンは owner ごとに違うので、ホストだけでは選べない。
+		{"credential.useHttpPath", "true"},
+	}
+}
+
+// Env はコマンドに注入する環境変数のうち、名義と gh / fgj の認証を組み立てる。必要ならトークンを発行する。
 //
 // トークンを用意できなくても、返した環境変数は使える。名義を付け、認証を塞いだものになっていて、
 // commit や rebase のような手元の操作はそのまま動く。tokenErr はそのときの理由で、
 // 認証エラーだけでは何が足りないのか分からないので、呼び出し側が利用者に見せる。
-//
-// credentialHelper は、git の credential.helper に登録する値。GH_TOKEN / FGJ_TOKEN と違い、
-// git の HTTPS の認証は、接続先が決まってからこれが選ぶ。
-func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache, credentialHelper string) (env map[string]string, tokenErr error) {
+func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache) (env map[string]string, tokenErr error) {
 	token, tokenErr := p.Token(ctx, cache)
 
 	env = map[string]string{
@@ -165,18 +179,6 @@ func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache, credentialHelpe
 		// 種類を決めておかないと、git が調べるためにコマンドを余分に呼ぶことがある。
 		env["GIT_SSH_VARIANT"] = "ssh"
 	}
-
-	// KEY_0 の空文字で既存の credential.helper 一覧をリセットし（人間の資格情報が
-	// 使われるのを防ぐ）、KEY_1 で narikiri のヘルパーを登録する。
-	// useHttpPath を立てないと、git はリポジトリのパスをヘルパーに渡さない。
-	// GitHub のトークンは owner ごとに違うので、ホストだけでは選べない。
-	env["GIT_CONFIG_COUNT"] = "3"
-	env["GIT_CONFIG_KEY_0"] = "credential.helper"
-	env["GIT_CONFIG_VALUE_0"] = ""
-	env["GIT_CONFIG_KEY_1"] = "credential.helper"
-	env["GIT_CONFIG_VALUE_1"] = credentialHelper
-	env["GIT_CONFIG_KEY_2"] = "credential.useHttpPath"
-	env["GIT_CONFIG_VALUE_2"] = "true"
 
 	return env, tokenErr
 }
