@@ -77,6 +77,79 @@ func TestCheckFixCommandWithMultipleTrustees(t *testing.T) {
 	}
 }
 
+// ディレクトリ自身に明示的に付いた ACE があっても、案内どおりのコマンドをすべて
+// 実行すれば、その後に中へ作ったファイルの Check が通る。親からの継承・明示・
+// アカウントに対応しない SID が重なった状態で見る。
+func TestCheckFixCommandAlsoFixesDirectory(t *testing.T) {
+	self, err := currentUserSID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := t.TempDir()
+	setDACL(t, parent, dirSDDL(self.String())+"(A;OICI;FR;;;BU)", windows.PROTECTED_DACL_SECURITY_INFORMATION)
+	dir := filepath.Join(parent, "loose")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setDACL(t, dir, "D:(A;OICI;FR;;;WD)(A;OICI;FR;;;"+unmappedSID+")", windows.UNPROTECTED_DACL_SECURITY_INFORMATION)
+
+	// Write は保護された DACL を渡して作るので、継承を見るには os.WriteFile を使う。
+	path := filepath.Join(dir, "secret.txt")
+	if err := os.WriteFile(path, []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = Check(path)
+	if err == nil {
+		t.Fatal("緩いファイルの Check が通ってしまった")
+	}
+	for _, want := range []string{"S-1-1-0", unmappedSID, "S-1-5-32-545"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("前提の ACE が検出されていない（%q が無い）: %v", want, err)
+		}
+	}
+
+	runFixCommands(t, err, path)
+	runFixCommands(t, err, dir)
+	if err := Check(path); err != nil {
+		t.Errorf("案内どおり直したはずなのに Check がまだ失敗する: %v", err)
+	}
+	created := filepath.Join(dir, "new.txt")
+	if err := os.WriteFile(created, []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(created); err != nil {
+		t.Errorf("案内どおり直したディレクトリに作ったファイルの Check が失敗した: %v", err)
+	}
+}
+
+// 同じ trustee に明示的な ACE と継承された ACE の両方があっても、ディレクトリを直す
+// 案内が出る。DACL では明示的な ACE が先に並ぶ。ほかの trustee の継承 ACE があると
+// それだけで案内が出るので、許可対象外の trustee は 1 つだけにする。
+func TestCheckMentionsDirectoryWhenExplicitAndInherited(t *testing.T) {
+	self, err := currentUserSID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	setDACL(t, dir, dirSDDL(self.String())+"(A;OICI;FR;;;WD)", windows.PROTECTED_DACL_SECURITY_INFORMATION)
+	path := filepath.Join(dir, "secret.txt")
+	if err := os.WriteFile(path, []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setDACL(t, path, "D:(A;;FR;;;WD)", windows.UNPROTECTED_DACL_SECURITY_INFORMATION)
+
+	err = Check(path)
+	if err == nil {
+		t.Fatal("緩いファイルの Check が通ってしまった")
+	}
+	if !strings.Contains(err.Error(), `icacls "`+dir+`"`) {
+		t.Errorf("ディレクトリを直す icacls コマンドが見当たらない: %v", err)
+	}
+	if n := strings.Count(err.Error(), "S-1-1-0"); n != 1 {
+		t.Errorf("同じ trustee が %d 回載っている（1 回のはず）: %v", n, err)
+	}
+}
+
 // setDACL は path の DACL を sddl のものに置き換える。protection には継承を切るか
 // 受け取るかを表す PROTECTED_ / UNPROTECTED_DACL_SECURITY_INFORMATION を渡す。
 func setDACL(t *testing.T, path, sddl string, protection windows.SECURITY_INFORMATION) {
