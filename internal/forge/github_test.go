@@ -160,7 +160,7 @@ func TestEnvRemembersUnreachable(t *testing.T) {
 				defer cancel()
 				env, err := plan("owner").Env(ctx, cache)
 				var unreachable *UnreachableError
-				if !errors.As(err, &unreachable) || !strings.Contains(err.Error(), "秒待った") {
+				if !errors.As(err, &unreachable) || !strings.Contains(err.Error(), "秒待った") || !strings.Contains(err.Error(), "HTTPS_PROXY") {
 					t.Errorf("%d 回目: Env() error = %v, want UnreachableError", i+1, err)
 				} else if remembered := !unreachable.At.IsZero(); remembered != (i == 1) {
 					t.Errorf("%d 回目: 覚え書きから返した = %v: %v", i+1, remembered, err)
