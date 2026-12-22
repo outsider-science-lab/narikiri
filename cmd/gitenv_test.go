@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"os"
 	"os/exec"
 	"slices"
@@ -73,29 +74,38 @@ func TestRunEnvParentCredentialHelperIsNotUsed(t *testing.T) {
 
 // 親の git -c は GIT_CONFIG_PARAMETERS で届き、GIT_CONFIG_COUNT より後に読まれる（フックや rebase --exec の中など）。
 // そこで helper を消したり入れ替えたりしていても、送られるのは bot の認証だけ。
+// 起動した場所の宛先のトークンを取れないときも変わらない。
 func TestRunEnvParentOptionCredentialHelperIsNotUsed(t *testing.T) {
 	const human = "!f() { echo username=human-option; echo password=it\\'s!; }; f"
 	srv := newAuthServer(t)
 	for _, tt := range []struct {
-		name string
-		opts []string
+		name   string
+		origin string // 空なら、トークンのあるホスト
+		opts   []string
 	}{
-		{"リセットだけ", []string{"-c", "credential.helper="}},
-		{"リセットと helper", []string{"-c", "credential.helper=", "-c", "credential.helper=" + human}},
-		{"URL 付きの helper", []string{"-c", "credential." + srv.URL + ".helper=" + human, "-c", "credential." + srv.URL + ".useHttpPath=false"}},
+		{"リセットだけ", "", []string{"-c", "credential.helper="}},
+		{"リセットと helper", "", []string{"-c", "credential.helper=", "-c", "credential.helper=" + human}},
+		{"URL 付きの helper", "", []string{"-c", "credential." + srv.URL + ".helper=" + human, "-c", "credential." + srv.URL + ".useHttpPath=false"}},
+		{"設定の無いホストの中", "https://git.example.com/owner/repo.git", []string{"-c", "credential.helper=", "-c", "credential.helper=" + human}},
+		{"App の鍵が壊れたホストの中", "https://github.com/owner/repo.git", []string{"-c", "credential.helper=", "-c", "credential.helper=" + human}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			writeRunConfig(t)
-			addForges(t, map[string]*config.Forge{"127.0.0.1": {
-				Kind: config.KindForgejo, Login: "koto-local", Email: "koto@example.com", Token: "pat-local",
-			}})
+			addForges(t, map[string]*config.Forge{
+				"127.0.0.1":  {Kind: config.KindForgejo, Login: "koto-local", Email: "koto@example.com", Token: "pat-local"},
+				"github.com": {Kind: config.KindGitHubApp, AppID: 1, Slug: "koto", BotUserID: 42, PrivateKey: "broken"}, // 通信の前に失敗する
+			})
 			setHumanCredentials(t, srv.URL)
-			t.Chdir(initRepo(t, "https://code.ledyba.org/owner/repo.git"))
+			t.Chdir(initRepo(t, cmp.Or(tt.origin, "https://code.ledyba.org/owner/repo.git")))
 			t.Setenv("GIT_CONFIG_PARAMETERS", gitParameters(t, append(tt.opts, "-c", "demo.x=from-parent")...))
 
-			env, err := runEnv("koto", []string{"git", "fetch"}, &bytes.Buffer{})
+			var warn bytes.Buffer
+			env, err := runEnv("koto", []string{"git", "fetch"}, &warn)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if failed := warn.Len() > 0; failed != (tt.origin != "") {
+				t.Fatalf("前提: トークンを取れなかった = %v: %s", failed, warn.String())
 			}
 			out := lsRemote(t, env, srv.URL+"/owner/repo.git")
 			if got := srv.take(); !slices.Equal(got, []string{"koto-local:pat-local"}) {

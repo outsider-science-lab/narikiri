@@ -234,8 +234,11 @@ func TestRunEnvUnconfiguredHostAllowsLocalCommit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("手元の操作まで止めてはいけない: %v", err)
 	}
-	if !strings.Contains(warn.String(), "narikiri setup koto --host git.example.com") {
-		t.Errorf("足りない設定を警告していない: %q", warn.String())
+	// ホストが ~/.ssh/config の別名なら、setup では直らない。
+	for _, want := range []string{"narikiri setup koto --host git.example.com", "フォージの別名なら、本来のホストの HTTPS の URL を使う"} {
+		if !strings.Contains(warn.String(), want) {
+			t.Errorf("警告に %q が無い: %q", want, warn.String())
+		}
 	}
 
 	c := exec.Command("git", "commit", "-q", "--allow-empty", "-m", "test")
