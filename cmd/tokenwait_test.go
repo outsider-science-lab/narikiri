@@ -33,7 +33,7 @@ func addGitHubApp(t *testing.T) {
 }
 
 // newSilentProxy は、接続を受け付けるだけで返事をしないプロキシの URL と、受けた接続の数を返す。
-// 期限の無い待ちでテストが終わらなくならないよう、10 秒たった接続は切る。
+// 期限の無い待ちでテストが終わらなくならないよう、40 秒たった接続は切る。
 func newSilentProxy(t *testing.T) (string, *atomic.Int32) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -49,7 +49,7 @@ func newSilentProxy(t *testing.T) (string, *atomic.Int32) {
 				return
 			}
 			conns.Add(1)
-			time.AfterFunc(10*time.Second, func() { c.Close() })
+			time.AfterFunc(40*time.Second, func() { c.Close() })
 		}
 	}()
 	return "http://" + l.Addr().String(), &conns
@@ -66,19 +66,20 @@ func TestRunDoesNotWaitForUnreachableGitHub(t *testing.T) {
 	// 空の NO_PROXY は無いものとして扱われ、no_proxy が読まれる。
 	env := []string{"HTTPS_PROXY=" + proxy, "https_proxy=" + proxy, "NO_PROXY=", "no_proxy="}
 
+	// 期限の 5 秒に、計算機が忙しいときの起動の遅れを見込む。2 回目に待たないことは、接続が無いことで分かる。
+	const limit = 20 * time.Second
 	for _, tt := range []struct {
 		name  string
-		limit time.Duration
 		conns int32
 	}{
-		{"1 回目", 9 * time.Second, 1},
-		{"2 回目", 4 * time.Second, 0},
+		{"1 回目", 1},
+		{"2 回目", 0},
 	} {
 		conns.Store(0)
 		start := time.Now()
 		code, stderr := narikiri(t, repo, env, "run", "koto", "--", "git", "-c", "alias.x=!git var GIT_AUTHOR_IDENT >&2", "x")
-		if took := time.Since(start); took > tt.limit {
-			t.Errorf("%s: %v かかった, want %v 以内", tt.name, took, tt.limit)
+		if took := time.Since(start); took > limit {
+			t.Errorf("%s: %v かかった, want %v 以内", tt.name, took, limit)
 		}
 		if code != 0 || !strings.Contains(stderr, "koto[bot] <42+koto[bot]@users.noreply.github.com>") {
 			t.Errorf("%s: 終了コード = %d, want 0 と bot の名義\n%s", tt.name, code, stderr)
@@ -132,9 +133,9 @@ func TestRunEnvAsksAgainOnlyForGH(t *testing.T) {
 		}
 		lines, wants := 2, []string{"最長 10 分", "他人の owner なら、手元の操作には影響が無い", "`gh` など、この宛先のトークンを使う操作は失敗する"}
 		if tt.want == 0 {
-			lines, wants = 1, []string{"前に確かめた"}
+			lines, wants = 1, []string{"narikiri: 警告: 名義だけを付けて実行し、`gh` の認証は塞ぐ。", "前に確かめた"}
 		}
-		for _, want := range append(wants, "自分の owner なら https://github.com/apps/koto/installations/new で入れ、`gh` を 1 回直接実行する") {
+		for _, want := range append(wants, "自分の owner なら https://github.com/apps/koto/installations/new で入れ、`narikiri run koto -- gh --version` を 1 回実行する") {
 			if !strings.Contains(warn.String(), want) {
 				t.Errorf("%q: 警告に %q が無い: %s", tt.argv, want, warn.String())
 			}

@@ -41,39 +41,46 @@ const (
 
 // NoAppError は、owner に App がインストールされていないことを表す。
 type NoAppError struct {
+	Character   string
 	Owner, Slug string
 	At          time.Time // 覚え書きから返したときは、確かめた時刻。いま確かめたならゼロ値
 }
 
 func (e *NoAppError) Error() string {
-	link := fmt.Sprintf("https://github.com/apps/%s/installations/new", e.Slug)
+	todo := fmt.Sprintf("自分の owner なら https://github.com/apps/%s/installations/new で入れ、%s を 1 回実行する", e.Slug, fetchCommand(e.Character))
 	if !e.At.IsZero() {
-		return fmt.Sprintf("%s に App がインストールされていない（%s前に確かめた）。自分の owner なら %s で入れ、`gh` を 1 回直接実行する",
-			e.Owner, ago(e.At), link)
+		return fmt.Sprintf("%s に App がインストールされていない（%s前に確かめた）。%s", e.Owner, ago(e.At), todo)
 	}
-	return fmt.Sprintf("%s に App がインストールされていない。自分の owner なら %s で入れ、`gh` を 1 回直接実行する"+
-		"（しなければ、ほかのコマンドの中で使えるまで最長 %d 分）。他人の owner なら、手元の操作には影響が無い",
-		e.Owner, link, tokencache.NoAppTTL/time.Minute)
+	return fmt.Sprintf("%s に App がインストールされていない。%s（しなければ、ほかのコマンドの中で使えるまで最長 %d 分）。"+
+		"他人の owner なら、手元の操作には影響が無い",
+		e.Owner, todo, tokencache.NoAppTTL/time.Minute)
 }
 
 // UnreachableError は、GitHub から応答が無かったことを表す。
 type UnreachableError struct {
-	Reason string    // 待った長さと、通信のエラー。覚え書きから返したときは空
-	Local  bool      // localWait しか待っていない
-	At     time.Time // 覚え書きから返したときは、確かめた時刻。いま確かめたならゼロ値
+	Character string
+	Reason    string    // 待った長さと、通信のエラー。覚え書きから返したときは空
+	Local     bool      // localWait しか待っていない
+	At        time.Time // 覚え書きから返したときは、確かめた時刻。いま確かめたならゼロ値
 }
 
 func (e *UnreachableError) Error() string {
 	if !e.At.IsZero() {
-		return fmt.Sprintf("GitHub から返事が無い（%s前に確かめた）。ネットワークを確かめる。回線が遅いだけなら、`gh` を 1 回直接実行する",
-			ago(e.At))
+		return fmt.Sprintf("GitHub から返事が無い（%s前に確かめた）。ネットワークを確かめる。回線が遅いだけなら、%s を 1 回実行する",
+			ago(e.At), fetchCommand(e.Character))
 	}
 	msg := fmt.Sprintf("GitHub から返事が無い（%s）。ネットワークと HTTPS_PROXY を確かめる", e.Reason)
 	if e.Local {
-		msg += fmt.Sprintf("。回線が遅いだけなら、`gh` を 1 回直接実行すると %d 秒まで待ち、その後はほかのコマンドの中でも通る。"+
-			"この後 %d 分は問い合わせない", authWait/time.Second, tokencache.UnreachableTTL/time.Minute)
+		msg += fmt.Sprintf("。回線が遅いだけなら、%s を 1 回実行すると %d 秒まで待ち、その後はほかのコマンドの中でも通る。"+
+			"この後 %d 分は問い合わせない", fetchCommand(e.Character), authWait/time.Second, tokencache.UnreachableTTL/time.Minute)
 	}
 	return msg
+}
+
+// fetchCommand は、覚え書きを見ずにトークンを取り直させるコマンド。
+// 「gh を実行する」とだけ書くと、narikiri run を付けずに、人間の認証で実行されてしまう。
+func fetchCommand(character string) string {
+	return "`narikiri run " + character + " -- gh --version`"
 }
 
 // Remembered は、err が、いま問い合わせた結果ではなく、覚え書きから返したものかを返す。
@@ -184,9 +191,9 @@ func githubToken(ctx context.Context, p *Plan, cache *tokencache.Cache, needsTok
 		// トークンがあるのに読めないだけなら、覚え書きのほうが古い。
 		if m, ok := cache.GetMark(character, host, owner); ok && cacheErr == nil {
 			if m.Kind == tokencache.NoApp {
-				return "", &NoAppError{Owner: owner, Slug: p.Forge.Slug, At: m.At}
+				return "", &NoAppError{Character: character, Owner: owner, Slug: p.Forge.Slug, At: m.At}
 			}
-			return "", &UnreachableError{Local: true, At: m.At}
+			return "", &UnreachableError{Character: character, Local: true, At: m.At}
 		}
 	}
 
@@ -201,8 +208,10 @@ func githubToken(ctx context.Context, p *Plan, cache *tokencache.Cache, needsTok
 	var unreachable *UnreachableError
 	switch {
 	case errors.As(err, &noApp):
+		noApp.Character = character
 		_ = cache.PutMark(character, host, owner, tokencache.Mark{Kind: tokencache.NoApp, At: time.Now()})
 	case errors.As(err, &unreachable):
+		unreachable.Character = character
 		unreachable.Reason = fmt.Sprintf("%.1f 秒待った: %s", time.Since(start).Seconds(), unreachable.Reason)
 		unreachable.Local = !needsToken
 		_ = cache.PutMark(character, host, owner, tokencache.Mark{Kind: tokencache.Unreachable, At: time.Now()})

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -76,18 +77,13 @@ func TestGetWhileLocked(t *testing.T) {
 		t.Errorf("読めないままの Get() = %q, %v, want エラー", got, err)
 	}
 
-	// 遅い計算機では、読み直している間に放されないことがあるので、何度か試す。
-	for range 20 {
+	// 仮想の時計を使い、読み直しを待っている間に必ず放されるようにする。
+	synctest.Test(t, func(t *testing.T) {
 		h := lock()
-		released := make(chan struct{})
-		time.AfterFunc(5*time.Millisecond, func() { windows.CloseHandle(h); close(released) })
-		got, err = c.Get("koto", "github.com", "owner")
-		<-released
-		if err == nil {
-			break
+		time.AfterFunc(5*time.Millisecond, func() { windows.CloseHandle(h) })
+		got, err := c.Get("koto", "github.com", "owner")
+		if got != "ghs-koto" || err != nil {
+			t.Errorf("すぐに放されたときの Get() = %q, %v", got, err)
 		}
-	}
-	if got != "ghs-koto" || err != nil {
-		t.Errorf("すぐに放されたときの Get() = %q, %v", got, err)
-	}
+	})
 }

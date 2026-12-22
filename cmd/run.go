@@ -124,7 +124,7 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 	putGitParameters(env, credentials)
 	if tokenErr != nil && forge.Remembered(tokenErr) {
 		// 続けて呼ばれるたびに出るので、全文は、問い合わせた回だけにする。
-		fmt.Fprintf(warn, "narikiri: 警告: %v\n", tokenErr)
+		fmt.Fprintf(warn, "narikiri: 警告: 名義だけを付けて実行し、`gh` の認証は塞ぐ。%v\n", tokenErr)
 		return env, nil
 	}
 	if tokenErr != nil {
