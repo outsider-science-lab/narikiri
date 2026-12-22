@@ -41,7 +41,7 @@ git の HTTPS の認証は、宛先によらず、git が実際に接続した�
 
 | コマンド | 形 |
 |---|---|
-| `gh` | `-R` / `--repo` の値（`OWNER/REPO`、`HOST/OWNER/REPO`、URL、`git@HOST:OWNER/REPO`） |
+| `gh` | `-R` / `--repo` の値（`OWNER/REPO`、`HOST/OWNER/REPO`、URL、`git@HOST:OWNER/REPO`）。ホストの先頭の `www.` は、`gh` と同じく落とす |
 | `gh` | `gh api [/]repos/<owner>/<repo>…` |
 | `gh` | `gh repo view X` と `gh repo clone X` の、動詞の直後の X |
 | `gh` | `--hostname`。`owner` も読めたときだけ使う |
@@ -60,11 +60,14 @@ git の HTTPS の認証は、宛先によらず、git が実際に接続した�
 | 実行するコマンド | 見るもの |
 |---|---|
 | `fgj` | `--hostname`、`-R HOST/…`、`api` に渡した URL |
-| `gh` | `--hostname`。加えて、`-R` の値、各引数の先頭、環境変数 `GH_REPO` のうち、`*.ghe.com` を指すもの |
-| それ以外 | `gh` / `fgj` という名前の引数より後ろの `--hostname` |
+| `gh` | `--hostname`。加えて、`-R` の値、各引数の先頭（`--name=` と `-x=` は飛ばす）、環境変数 `GH_REPO` のうち、`*.ghe.com` と `github.localhost` を指すもの |
+| それ以外 | `gh` / `fgj` を起動するものかもしれない引数より後ろの `--hostname` |
 
-- `gh` で `*.ghe.com` だけを見るのは、`github.com` のほかに `GH_TOKEN` が送られる唯一の実在のホストだから。
+- `gh` か `fgj` かは、読む側では `gh`・`fgj`（と `.exe`）だけ、検査する側では広く見る（`mentionsCLI`）。`fgj.cmd`、`fgj-dev`、`my-gh` のような名前と、
+  `bash -c 'fgj "$@"' _ …` のようなスクリプトにも当てる。`docker run -e GH_TOKEN` のような、環境変数の名前だけの引数には当てない。
+- `gh` で見るホストが 2 つだけなのは、`github.com` のほかに `GH_TOKEN` が送られるのがそこだけだから。
   ほかのホストには `GH_ENTERPRISE_TOKEN` が送られ、それは塞いである。
+- 塞いだ値しか渡らない組み合わせ（宛先が Forgejo のときの `gh` など）でも、ホストがずれていれば止める。エラーの文では、トークンを送ってしまうときと区別する。
 - `docker run --hostname web`、`grep fgj -R a/b/c` のような、関係の無いコマンドは止めない。
 - 使えるトークンが無いときは検査しない。渡るのは塞いだ値だけで、漏れるものが無い。
 
@@ -76,10 +79,11 @@ GitHub のリポジトリの中から `gh api repos/cli/cli` のように、App 
 - 戻すのは、`--host` / `--repo` が無く、App が無いと確かめられ、`origin` が同じホストの別の `owner` で、そのトークンを取れたときだけ。
 - GitHub に届かなかったときは戻さない。App があるかもしれないのに、別の `owner` のトークンで実行することになる。
 - トークンを渡すホストは変わらない。使うのは、`origin` だけで決めたときと同じトークン。
+- 戻せなければ、`gh` の認証を塞ぎ、公開の情報を読む方法と App の入れ方を知らせる。直接の `gh` は覚え書きを読まないので、App を入れた後は、同じコマンドをやり直せばよい。
 
 ## 止められないもの
 
-- スクリプト・エイリアス・拡張の中で、別のホストを指す `fgj` と、`*.ghe.com` を指す `gh`。引数が narikiri から見えない。
+- スクリプト・エイリアス・拡張の中や、`gh` / `fgj` と分からない別名で、別のホストを指す `fgj` と、`*.ghe.com` を指す `gh`。narikiri からは、関係の無いコマンドと見分けられない。
 - `timeout 30 fgj -R <別のホスト>/…` のように、ほかのコマンドから起動する `fgj` の `-R` と URL。`*.ghe.com` を指す `gh` も、`--hostname` のほかは同じ。
   `grep fgj -R a/b/c` と見分けられない。
 

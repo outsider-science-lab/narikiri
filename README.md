@@ -38,10 +38,12 @@ Linux・macOS・Windows のバイナリと入れ方がある。入れたあと�
 
 コマンドから読むのは、`gh` / `fgj` を直接実行したときの次の形だけ。
 
-- `gh`: `-R [<ホスト>/]<owner>/<repo>`、`gh api repos/<owner>/<repo>/…`、`gh repo view|clone <owner>/<repo>`。ホストを省くと `github.com`
+- `gh`: `-R [<ホスト>/]<owner>/<repo>`（URL でもよい）、`gh api repos/<owner>/<repo>/…`、`gh repo view|clone <owner>/<repo>`（動詞のすぐ後ろに書いたもの）。
+  ホストを省くと、`--hostname <ホスト>`、それも無ければ `github.com`
 - `fgj`: `-R <ホスト>/<owner>/<repo>`、`--hostname <ホスト>`、`fgj api https://<ホスト>/…`。ホストが無ければ `origin`
 
 `gh` で指した `owner` に App が無く、`origin` も GitHub なら、`origin` のトークンで実行して知らせる（公開の情報を読むため）。
+`origin` が GitHub でなければ、`narikiri run` に `--host github.com --repo <App のある owner>/<repo>` を付けると、公開の情報を読める。
 
 | 宛先 | 注入するもの |
 |---|---|
@@ -56,7 +58,7 @@ Linux・macOS・Windows のバイナリと入れ方がある。入れたあと�
 ラッパーを外して実行するしかなくなるため。足りないものは警告として標準エラー出力に出す。
 GitHub のトークンの取得を待つのは 5 秒まで。`narikiri run <キャラクター> -- gh …` のように `gh` を直接実行するときだけ、30 秒まで待つ。
 スクリプトの中で `gh` を呼ぶときも、待つのは 5 秒まで。回線が遅くて足りなければ、先に `narikiri run <キャラクター> -- gh --version` を 1 回実行する。取れたトークンは、その後のスクリプトでも使われる。
-警告が別の宛先（`git -C`、`--host` / `--repo`、コマンドの `-R` など）で出たなら、案内の `narikiri run <キャラクター> -- gh --version` は、そのリポジトリの中で実行するか、同じ `--host` と `--repo` を付けて実行する。
+警告が別の宛先（`git -C`、`--host` / `--repo` など）で出たなら、案内の `narikiri run <キャラクター> -- gh --version` は、そのリポジトリの中で実行するか、同じ `--host` と `--repo` を付けて実行する。
 取れなかったことは短い間覚えておき、続けて呼んでも待たせない（[トークンキャッシュ](#トークンキャッシュ)）。
 git の認証は、接続するときに取り直す。ホストの設定が無ければ使えるトークンも無いので、`ssh` と、認証の要る HTTPS の接続は止まる。
 
@@ -95,13 +97,15 @@ bot のトークンを別のホストへ送らないよう、`gh` / `fgj` の指
 
 - `gh` / `fgj` の `--hostname`
 - `fgj` の `-R HOST/OWNER/REPO` と、`fgj api` に渡した URL
-- `gh` の引数と環境変数 `GH_REPO` が指す `*.ghe.com`（`github.com` のほかに、`gh` が `GH_TOKEN` を送る唯一のホスト）
+- `gh` の引数と環境変数 `GH_REPO` が指す `*.ghe.com` と `github.localhost`（`gh` は、`github.com` のほかに、ここにも `GH_TOKEN` を送る）
+
+`fgj.cmd` や `fgj-dev` のように、`gh` / `fgj` と分かる名前なら同じに見る。
 
 環境変数 `FGJ_HOSTNAME` と `GH_HOST` は宛先のホストで上書きする。
 
 次のものは止められない。`fgj` は、環境変数で受け取ったトークンをどのホストにも送る（[ledyba/fgj-dev#20](https://code.ledyba.org/ledyba/fgj-dev/issues/20)）。
 
-- スクリプト・エイリアス・拡張の中で、別のホストを指す `fgj` と、`*.ghe.com` を指す `gh`
+- スクリプト・エイリアス・拡張の中や、`gh` / `fgj` と分からない別名で、別のホストを指す `fgj` と、`*.ghe.com` を指す `gh`
 - `timeout 30 fgj -R <別のホスト>/<owner>/<repo>` のように、ほかのコマンドから起動する `fgj` の `-R` と URL。`*.ghe.com` を指す `gh` も、`--hostname` のほかは同じ
 
 git の認証だけは、上の判定によらず、git が実際に接続したホストと `owner` で選ぶ。
