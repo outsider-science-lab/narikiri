@@ -20,7 +20,11 @@ const BlockedToken = "narikiri-blocked"
 
 // blockedSSHCommand は、ssh の代わりに git に呼ばせる、必ず失敗するコマンド。
 // git は後ろに ssh の引数を足して sh に渡すので、関数で受けて捨てる。
-const blockedSSHCommand = `f() { echo "narikiri: 使える認証が無いので ssh の接続を止めた" >&2; exit 1; }; f`
+const blockedSSHCommand = BlockedSSHPrefix + `使える認証が無いので ssh の接続を止めた" >&2; exit 1; }; f`
+
+// BlockedSSHPrefix は、narikiri が ssh を塞ぐために入れた GIT_SSH_COMMAND の書き出し。
+// README の「付け忘れを止める」の設定例も、同じ書き出しにしてある。
+const BlockedSSHPrefix = `f() { echo "narikiri: `
 
 // Plan は「この宛先ではこう振る舞う」という決定。ネットワークには触っていない。
 // トークンの発行は Env / Token を呼んだときに初めて行う。

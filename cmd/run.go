@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/outsider-science-lab/narikiri/internal/forge"
 	"github.com/outsider-science-lab/narikiri/internal/tokencache"
 )
 
@@ -33,7 +34,7 @@ var runCmd = &cobra.Command{
 			return err
 		}
 
-		return execCommand(path, args[1:], mergeEnv(os.Environ(), env))
+		return execCommand(path, args[1:], mergeEnv(dropBlockedSSH(os.Environ()), env))
 	},
 }
 
@@ -107,6 +108,23 @@ func gitLocation(argv []string) []string {
 		}
 	}
 	return opts
+}
+
+// dropBlockedSSH は、親の環境 environ が narikiri の塞ぎで ssh を止めていたら、それを取り除く。
+//
+// 名義と認証を最初から塞いだ環境（README の「付け忘れを止める」）や、宛先の違う narikiri run の
+// 中から呼ばれたときに、付けたままだと、使える宛先の ssh まで通らない。
+// この宛先でも塞ぐ必要があれば、forge.Env が改めて付ける。利用者が自分で設定した値には触らない。
+func dropBlockedSSH(environ []string) []string {
+	if !slices.ContainsFunc(environ, func(kv string) bool {
+		v, ok := strings.CutPrefix(kv, "GIT_SSH_COMMAND=")
+		return ok && strings.HasPrefix(v, forge.BlockedSSHPrefix)
+	}) {
+		return environ
+	}
+	return slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
+		return strings.HasPrefix(kv, "GIT_SSH_COMMAND=") || strings.HasPrefix(kv, "GIT_SSH_VARIANT=")
+	})
 }
 
 // mergeEnv は、親の環境 environ に env を重ねる。同じ名前のものは親の側を取り除く。
