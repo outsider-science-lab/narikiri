@@ -90,7 +90,7 @@ func TestFetchBotUserID(t *testing.T) {
 }
 
 // writeFgjConfig は $HOME/.config/fgj/config.yaml をテスト用の一時ディレクトリに書き、
-// loadFgjHost がそれを読むように HOME を差し替える。
+// loadFgjHost がそれを読むようにホームディレクトリを差し替える。
 func writeFgjConfig(t *testing.T, content string) {
 	t.Helper()
 	home := t.TempDir()
@@ -101,7 +101,15 @@ func writeFgjConfig(t *testing.T, content string) {
 	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	setHome(t, home)
+}
+
+// setHome は os.UserHomeDir の返す場所を差し替える。Windows では HOME ではなく
+// USERPROFILE が使われる。
+func setHome(t *testing.T, home string) {
+	t.Helper()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 }
 
 // loadFgjHost は fgj の設定ファイルから user / token / api_protocol を読む。
@@ -162,7 +170,7 @@ hosts:
 
 // config.yaml 自体が無いとき（fgj 未設定）も apiScheme は https にフォールバックする。
 func TestAPISchemeWithoutConfig(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 
 	if got := apiScheme("code.ledyba.org"); got != "https" {
 		t.Errorf("apiScheme(code.ledyba.org) = %q, want https", got)
