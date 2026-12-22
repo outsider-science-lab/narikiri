@@ -386,10 +386,21 @@ func TestTargetFromArgv(t *testing.T) {
 	}
 }
 
-// リポジトリの外では、fgj の -R だけで、そのホストのトークンと名義を選ぶ。
-func TestRunEnvUsesRepoFlagOutsideRepository(t *testing.T) {
+// 宛先が無ければ、fgj の -R だけで、そのホストのトークンと名義を選ぶ。
+func TestRunEnvUsesRepoFlagWithoutTarget(t *testing.T) {
+	t.Run("リポジトリの外", func(t *testing.T) { testRepoFlag(t, t.TempDir()) })
+	t.Run("remote が無いリポジトリ", func(t *testing.T) {
+		dir := t.TempDir()
+		if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v: %s", err, out)
+		}
+		testRepoFlag(t, dir)
+	})
+}
+
+func testRepoFlag(t *testing.T, dir string) {
+	t.Helper()
 	writeRunConfig(t)
-	dir := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
 	t.Chdir(dir)
 

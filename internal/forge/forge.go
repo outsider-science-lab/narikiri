@@ -53,7 +53,7 @@ func (p *Plan) Kind() config.Kind {
 func (p *Plan) TokenEnv() []string {
 	switch p.Kind() {
 	case config.KindGitHubApp:
-		return []string{"GH_TOKEN"}
+		return []string{"GH_TOKEN", "GH_HOST"}
 	case config.KindForgejo:
 		return []string{"FGJ_TOKEN", "FGJ_HOST"}
 	}
@@ -143,6 +143,9 @@ func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache, credentialHelpe
 	switch p.Kind() {
 	case config.KindGitHubApp:
 		env["GH_TOKEN"] = token
+		// ホストを書かない gh は、GH_HOST か自分の設定ファイルのホストを使う。それが ghe.com の
+		// テナントだと、そこへ bot のトークンを送ってしまう。
+		env["GH_HOST"] = p.Target.Host
 	case config.KindForgejo:
 		env["FGJ_TOKEN"] = token
 		env["FGJ_HOST"] = p.Target.Host

@@ -97,7 +97,7 @@ func targetFromArgv(argv []string) remote.Target {
 	var host string
 	switch commandName(argv) {
 	case "gh":
-		host = "github.com" // gh の既定。GH_TOKEN は、ほかのサーバー（ghe.com を除く）には送られない
+		host = "github.com" // gh の既定。forge.Env が GH_HOST でも同じホストに固定する
 	case "fgj":
 	default:
 		return remote.Target{}

@@ -69,7 +69,7 @@ func TestResolveIdentity(t *testing.T) {
 			target:    remote.Target{Host: "github.com", Owner: "outsider-science-lab", Repo: "narikiri"},
 			wantKind:  config.KindGitHubApp,
 			wantEmail: "42+koto[bot]@users.noreply.github.com",
-			wantEnv:   []string{"GH_TOKEN"},
+			wantEnv:   []string{"GH_TOKEN", "GH_HOST"},
 		},
 		{
 			name:      "Forgejo では bot アカウントに登録したアドレスをそのまま使う",
@@ -189,6 +189,10 @@ func TestEnvNeverLeavesTokenSlotEmpty(t *testing.T) {
 				if env[k] != want {
 					t.Errorf("%s = %q, want %q", k, env[k], want)
 				}
+			}
+			// gh の既定のホストを、トークンの宛先に固定する。親の環境や gh の設定に任せない。
+			if tt.wantGH != BlockedToken && env["GH_HOST"] != tt.target.Host {
+				t.Errorf("GH_HOST = %q, want %q", env["GH_HOST"], tt.target.Host)
 			}
 		})
 	}

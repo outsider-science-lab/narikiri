@@ -23,11 +23,11 @@ Linux・macOS・Windows のバイナリと入れ方がある。入れたあと�
 
 | origin | 注入するもの |
 |---|---|
-| GitHub App を設定したホスト | `GH_TOKEN`（installation access token）+ bot 名義 |
+| GitHub App を設定したホスト | `GH_TOKEN`（installation access token）/ `GH_HOST` + bot 名義 |
 | Forgejo を設定したホスト | `FGJ_TOKEN` / `FGJ_HOST`（bot の PAT）+ bot 名義 |
 | 設定の無いホスト | コミット名義のみ（`fallback_identity`）と警告 |
 | `owner/repo` の形にならない URL（SSH のパスなど） | コミット名義のみ（`fallback_identity`） |
-| 宛先なし（git リポジトリの外・remote が1つも無い） | コミット名義のみ（`fallback_identity`）。`ssh` は塞ぐ |
+| 宛先なし（git リポジトリの外・remote が1つも無い） | コミット名義のみ（`fallback_identity`）。`ssh` は塞ぐ。`gh` / `fgj` の `-R` から宛先を読めれば、そのホストのものを注入する |
 
 フォージ上のリポジトリなのにトークンを用意できない場合（ホストの設定が無い、GitHub App が入っていない、
 通信できないなど）も、止めずに名義だけを付けて実行する。`commit` や `rebase` のような手元の操作まで止めると、
@@ -52,8 +52,8 @@ narikiri run sakurai-koto -- fgj issue list -R code.ledyba.org/<owner>/<repo>
 narikiri run sakurai-koto -- gh issue list -R <owner>/<repo>
 ```
 
-`gh` でホストを省くと `github.com` と見なす。`fgj` では、`-R` に書くか `--hostname` で渡す。
-どちらも無いときと、スクリプトの中で `gh` / `fgj` を呼ぶときは、`narikiri run` に `--repo` と `--host` を渡す。
+`gh` でホストを省くと `github.com` と見なす。`fgj` では、ホストを `-R` に含めるか、`-R` に加えて `--hostname` で渡す。
+`-R` が無いか、`fgj` のホストが分からないときと、スクリプトの中で `gh` / `fgj` を呼ぶときは、`narikiri run` に `--repo` と `--host` を渡す。
 `origin` があるリポジトリの中では、`-R` を書いても `origin` で決める。
 
 リポジトリの外で宛先を読み取れなければ、認証を塞いだことを警告として標準エラー出力に出す。
@@ -70,7 +70,7 @@ bot のつもりの操作が人間の名義で残ってしまうため。
 宛先を `--repo` と `--host` で渡せば、その宛先のトークンで実行できる。
 
 bot のトークンを別のホストへ送らないよう、`fgj` の `--hostname`、`-R HOST/OWNER/REPO`、`fgj api` に渡した URL の
-ホストが宛先とずれていたら、実行前に止める。環境変数 `FGJ_HOSTNAME` は宛先のホストで上書きする。
+ホストが宛先とずれていたら、実行前に止める。環境変数 `FGJ_HOSTNAME` と `GH_HOST` は宛先のホストで上書きする。
 
 git の HTTPS の認証だけは、上の判定によらず、git が実際に接続したホストと `owner` で選ぶ。
 `narikiri run sakurai-koto -- make release` のようなスクリプトの中で別のリポジトリに触っても、
