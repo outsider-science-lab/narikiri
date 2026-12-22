@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,6 +71,98 @@ func TestRunEnvParentCredentialHelperIsNotUsed(t *testing.T) {
 	}
 }
 
+// 親の git -c は GIT_CONFIG_PARAMETERS で届き、GIT_CONFIG_COUNT より後に読まれる（フックや rebase --exec の中など）。
+// そこで helper を消したり入れ替えたりしていても、送られるのは bot の認証だけ。
+func TestRunEnvParentOptionCredentialHelperIsNotUsed(t *testing.T) {
+	const human = "!f() { echo username=human-option; echo password=it\\'s!; }; f"
+	srv := newAuthServer(t)
+	for _, tt := range []struct {
+		name string
+		opts []string
+	}{
+		{"リセットだけ", []string{"-c", "credential.helper="}},
+		{"リセットと helper", []string{"-c", "credential.helper=", "-c", "credential.helper=" + human}},
+		{"URL 付きの helper", []string{"-c", "credential." + srv.URL + ".helper=" + human, "-c", "credential." + srv.URL + ".useHttpPath=false"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			writeRunConfig(t)
+			addForges(t, map[string]*config.Forge{"127.0.0.1": {
+				Kind: config.KindForgejo, Login: "koto-local", Email: "koto@example.com", Token: "pat-local",
+			}})
+			setHumanCredentials(t, srv.URL)
+			t.Chdir(initRepo(t, "https://code.ledyba.org/owner/repo.git"))
+			t.Setenv("GIT_CONFIG_PARAMETERS", gitParameters(t, append(tt.opts, "-c", "demo.x=from-parent")...))
+
+			env, err := runEnv("koto", []string{"git", "fetch"}, &bytes.Buffer{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := lsRemote(t, env, srv.URL+"/owner/repo.git")
+			if got := srv.take(); !slices.Equal(got, []string{"koto-local:pat-local"}) {
+				t.Errorf("送られた資格情報 = %v, want bot のものだけ: %s", got, out)
+			}
+
+			c := exec.Command("git", "config", "--get", "demo.x")
+			c.Env = mergeEnv(os.Environ(), env)
+			if out, err := c.Output(); err != nil || strings.TrimSpace(string(out)) != "from-parent" {
+				t.Errorf("親の -c の設定が残っていない: %q, %v", out, err)
+			}
+		})
+	}
+}
+
+// gitParameters は、git に opts を渡したときに、git 自身が子に渡す GIT_CONFIG_PARAMETERS を返す。
+func gitParameters(t *testing.T, opts ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append(opts, "-c", `alias.x=!printf %s "$GIT_CONFIG_PARAMETERS"`, "x")...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+// 壊れているかの判断は、git 自身と同じになる。
+func TestCheckParentGitParametersMatchesGit(t *testing.T) {
+	writeRunConfig(t)
+	t.Chdir(t.TempDir())
+	broken := 0
+	for _, params := range []string{
+		"", "'a.b=c'", "'a.b'", "'a.b'='c'", "'a.b'=", "'a.b=c' 'd.e'='f'\t'g.h=i' ", `'a.b=it'\''s'\!''`, `'a.x'\''y.b'='c'`, "'a.b=c\nd'", "' a.b =c'",
+
+		" ", " 'a.b=c'", "a.b=c", "'a.b=c", "'a.b=c''d.e=f'", "'a.b=c'x", "'a.b'=c", "'a.b'='c'x", "'a.b'='c", `'a.b=c\'`, `'a.b=c'\'x`, `'a.b=c'\x''`,
+		"''", "'=c'", "'a=c'", "'a'='c'", "' a.b '='c'",
+	} {
+		t.Setenv("GIT_CONFIG_PARAMETERS", params)
+		out, gitErr := exec.Command("git", "config", "--list").CombinedOutput()
+		if gitErr != nil {
+			broken++
+		}
+		if err := checkParentGitParameters(); (err != nil) != (gitErr != nil) {
+			t.Errorf("GIT_CONFIG_PARAMETERS=%q: %v, git は %v: %s", params, err, gitErr, out)
+		}
+	}
+	if broken < 10 {
+		t.Errorf("git が壊れていると答えたのは %d 個。答え合わせになっていない", broken)
+	}
+}
+
+// 設定の名前として読めるかの判断も、git 自身と同じになる。
+func TestGitConfigKeyMatchesGit(t *testing.T) {
+	writeRunConfig(t)
+	t.Chdir(t.TempDir())
+	for _, key := range []string{
+		"a.b", "A-1.B-2", "1.b", "a.any thing/=.b", "a..b", ".x.b", "url.https://host/.insteadOf",
+		"", "foo", ".", "a.", ".b", "a.1", "a.-b", "a.b_c", "a_b.c", "a b.c", "a.b ", "a.x\ny.b",
+	} {
+		c := exec.Command("git", "config", "--list")
+		c.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0="+key, "GIT_CONFIG_VALUE_0=")
+		out, err := c.CombinedOutput()
+		if got := isGitConfigKey(key); got != (err == nil) {
+			t.Errorf("isGitConfigKey(%q) = %t, git は %v: %s", key, got, err, out)
+		}
+	}
+}
+
 // 親の GIT_CONFIG_* が壊れていると git はどこでも動かない。リポジトリの外と取り違えずに止まる。
 func TestRunStopsOnBrokenParentGitConfig(t *testing.T) {
 	writeRunConfig(t)
@@ -84,6 +178,10 @@ func TestRunStopsOnBrokenParentGitConfig(t *testing.T) {
 		{"大きすぎる数", []string{"GIT_CONFIG_COUNT=99999999999999999999"}, "GIT_CONFIG_COUNT が壊れている"},
 		{"KEY が足りない", []string{"GIT_CONFIG_COUNT=2", key0, value0}, "GIT_CONFIG_KEY_1 が無い"},
 		{"VALUE が足りない", []string{"GIT_CONFIG_COUNT=1", key0}, "GIT_CONFIG_VALUE_0 が無い"},
+
+		{"KEY が空", []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=", value0}, `GIT_CONFIG_COUNT が壊れている（GIT_CONFIG_KEY_0 の ""`},
+		{"KEY に . が無い", []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=foo", value0}, `GIT_CONFIG_COUNT が壊れている（GIT_CONFIG_KEY_0 の "foo"`},
+		{"-c の引用が壊れている", []string{"GIT_CONFIG_PARAMETERS=a.b=c"}, "GIT_CONFIG_PARAMETERS が壊れている"},
 
 		{"COUNT が空", []string{"GIT_CONFIG_COUNT="}, ""},
 		{"COUNT が無く KEY だけがある", []string{key0}, ""},

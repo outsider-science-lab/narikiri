@@ -76,6 +76,9 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 	if err != nil {
 		return nil, err
 	}
+	if err := checkParentGitParameters(); err != nil {
+		return nil, err
+	}
 
 	plan, err := resolvePlan(name, gitLocation(argv)...)
 	if plan != nil && plan.NoTarget {
@@ -109,11 +112,13 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 	}
 
 	env, tokenErr := plan.Env(ctx(), cache)
-	// この 2 つは、トークンを用意できなくても要る。下の分岐より後に置くと、そのときだけ人間の認証で通ってしまう。
+	// ssh の関門も git の設定も、トークンを用意できなくても要る。下の分岐より後に置くと、そのときだけ人間の認証で通ってしまう。
 	if err := putSSHGate(env, name, nonForgeOrigins(remotes), gitOpts); err != nil {
 		return nil, err
 	}
-	putGitConfig(env, parentConfigs, append(forge.CredentialConfig(helper), forge.HTTPSRewrites(plan.Character, urls)...))
+	credentials := forge.CredentialConfig(helper)
+	putGitConfig(env, parentConfigs, slices.Concat(credentials, forge.HTTPSRewrites(plan.Character, urls)))
+	putGitParameters(env, credentials)
 	if tokenErr != nil {
 		// 渡るのは forge.BlockedToken だけで漏れるものが無いので、宛先のずれは検査しない。
 		note := "この宛先への、認証の要る操作（push、gh、fgj など）は失敗する"

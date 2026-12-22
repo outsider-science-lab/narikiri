@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,18 +12,23 @@ import (
 	"github.com/outsider-science-lab/narikiri/internal/forge"
 )
 
-// parentGitConfigCount は、親の環境の GIT_CONFIG_* に入っている設定の数を返す。
+// 親の環境は、git の設定を 2 つの形で渡してくる。GIT_CONFIG_COUNT と番号付きの変数、それから、
+// 親の git に渡した -c が入る GIT_CONFIG_PARAMETERS。git は後者を後に読む。
 //
-// 壊れているとエラーにする。その環境では git がどこでも動かず、「リポジトリの外」と同じ終了コードを返すので、
+// どちらかが壊れていると、git はどこでも動かず、「リポジトリの外」と同じ終了コードを返す。
 // 宛先を決める前に見ないと、宛先が無いと取り違える。
+
+func brokenGitConfig(name, why string) error {
+	return fmt.Errorf("親の環境の %[1]s が壊れている（%[2]s）。直すか、%[1]s を消してから実行する", name, why)
+}
+
+// parentGitConfigCount は、親の環境の GIT_CONFIG_COUNT で渡された設定の数を返す。壊れていればエラーにする。
 func parentGitConfigCount() (int, error) {
 	s := os.Getenv("GIT_CONFIG_COUNT")
 	if s == "" {
 		return 0, nil
 	}
-	broken := func(why string) error {
-		return fmt.Errorf("親の環境の GIT_CONFIG_COUNT が壊れている（%s）。直すか、GIT_CONFIG_COUNT を消してから実行する", why)
-	}
+	broken := func(why string) error { return brokenGitConfig("GIT_CONFIG_COUNT", why) }
 	n, err := strconv.Atoi(s)
 	if err != nil || n < 0 {
 		return 0, broken(strconv.Quote(s))
@@ -35,9 +41,51 @@ func parentGitConfigCount() (int, error) {
 				return 0, broken(name + " が無い")
 			}
 		}
+		name := "GIT_CONFIG_KEY_" + strconv.Itoa(i)
+		if key := os.Getenv(name); !isGitConfigKey(key) {
+			return 0, broken(fmt.Sprintf("%s の %q は設定の名前ではない", name, key))
+		}
 	}
 	return n, nil
 }
+
+// checkParentGitParameters は、親の環境の GIT_CONFIG_PARAMETERS が壊れていればエラーにする。
+func checkParentGitParameters() error {
+	const name = "GIT_CONFIG_PARAMETERS"
+	for rest := os.Getenv(name); rest != ""; {
+		m := gitParameter.FindStringSubmatch(rest)
+		if m == nil {
+			return brokenGitConfig(name, "引用を読み取れない")
+		}
+		key := gitUnquoter.Replace(m[1][1 : len(m[1])-1])
+		if m[2] == "" { // 'key=value' の形
+			key, _, _ = strings.Cut(key, "=")
+		}
+		if !isGitConfigKey(key) {
+			return brokenGitConfig(name, fmt.Sprintf("%q は設定の名前ではない", key))
+		}
+		rest = rest[len(m[0]):]
+	}
+	return nil
+}
+
+var (
+	// gitParameter は、GIT_CONFIG_PARAMETERS の先頭の 1 件。'key=value' か、'key'='value' か、値の無い 'key'=。
+	gitParameter = regexp.MustCompile(`^(` + gitQuoted + `)(=(?:` + gitQuoted + `)?)?(?:[ \t\r\n]+|$)`)
+	// gitUnquoter は、外側の ' を除いた gitQuoted を元に戻す。
+	gitUnquoter = strings.NewReplacer(`'\''`, "'", `'\!'`, "!")
+)
+
+// gitQuoted は、gitQuote で引用したもの。
+const gitQuoted = `'[^']*'(?:\\['!]'[^']*')*`
+
+// isGitConfigKey は、s を git が設定の名前（section.name か section.subsection.name）として読めるかを返す。
+func isGitConfigKey(s string) bool {
+	return gitConfigKey.MatchString(s)
+}
+
+// section が空でよいのは、subsection があるときだけ（git の do_parse_config_key と同じ）。
+var gitConfigKey = regexp.MustCompile(`^(?:[A-Za-z0-9-]+|[A-Za-z0-9-]*\.[^\n]*)\.[A-Za-z][A-Za-z0-9-]*$`)
 
 // putGitConfig は、親の n 個の設定の後ろに続く番号で、settings を env に入れる。
 // git は同じ名前の設定を番号の順に読むので、credential.helper のリセットは親のヘルパーにも効く。
@@ -47,6 +95,20 @@ func putGitConfig(env map[string]string, n int, settings []forge.GitConfig) {
 		env["GIT_CONFIG_VALUE_"+strconv.Itoa(n+i)] = s.Value
 	}
 	env["GIT_CONFIG_COUNT"] = strconv.Itoa(n + len(settings))
+}
+
+// putGitParameters は、親の環境に GIT_CONFIG_PARAMETERS があれば、その末尾にも settings を足す。
+// GIT_CONFIG_COUNT より後に読まれるので、credential.helper のリセットが入っていると、narikiri のヘルパーまで消える。
+// 親に無ければ作らない。
+func putGitParameters(env map[string]string, settings []forge.GitConfig) {
+	params := os.Getenv("GIT_CONFIG_PARAMETERS")
+	if params == "" {
+		return
+	}
+	for _, s := range settings {
+		params += " " + gitQuote(s.Key+"="+s.Value)
+	}
+	env["GIT_CONFIG_PARAMETERS"] = params
 }
 
 // 利用者が親の環境に入れた GIT_SSH_COMMAND と GIT_SSH_VARIANT を、関門で上書きする前に控えておく変数。
