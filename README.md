@@ -115,8 +115,6 @@ git の認証だけは、上の判定によらず、git が実際に接続した
 見るのはホスト名だけなので、同じホスト名ならポートが違っても、暗号化しない `http://` でもトークンを送る。
 `gh repo clone` のように `gh` が中で起動する git の認証は、接続先ではなく、起動時の `GH_TOKEN` で決まる。
 
-コミット名義と `gh` / `fgj` のトークンは起動時に決まり、スクリプトの中で別のリポジトリに移っても変わらない。
-
 次の認証は塞がない。手元の設定がそのまま使われる。
 
 - `~/.netrc`、URL に埋め込んだ資格情報（`url.<base>.insteadOf` で書き換わる場合も含む）、`http.<url>.extraHeader`
@@ -135,6 +133,21 @@ App を新しい org に入れても設定を触らずにそこで動く。
 親の環境が `GIT_CONFIG_COUNT` などで渡した git の設定は残り、narikiri の分はその後ろに付く。親の credential helper は使わない。
 親の `GIT_CONFIG_*` が壊れている（数でない、`GIT_CONFIG_KEY_<n>` が足りない、設定の名前になっていない、など）と、git がどこでも動かないので、実行前に 125 で止まる。
 親の `git -c`（`GIT_CONFIG_PARAMETERS` で届く。フックや `rebase --exec` の中など）も同じに扱う。
+
+### 別のリポジトリでコミットする
+
+コミット名義と `gh` / `fgj` のトークンは、`narikiri run` を起動したときに 1 度だけ決まる。中のコマンドが別のリポジトリに
+移っても変わらないので、移った先のコミットにも、起動した場所の名義が付く。名義はホストごとに持つので、コミットで違いが出るのは、
+2 つのリポジトリのホストが違うとき。そのときは、次のどちらかで書く。`gh` のトークンは `owner` ごとに違うので、
+`gh` は `owner` が違うだけでも、移ってから `narikiri run` を呼ぶ。
+
+```bash
+narikiri run sakurai-koto -- git -C ../other commit -m "..."      # 指した先の origin で決まる
+cd ../other && narikiri run sakurai-koto -- git commit -m "..."   # 移ってから narikiri run を呼ぶ
+```
+
+`narikiri run sakurai-koto -- bash -c 'cd ../other && git commit -m "..."'` では、元のリポジトリの名義になる。
+名義は環境変数で渡していて、途中で変えるには git の実行に割り込む仕組みが要るため、この動きにしている。
 
 ### `ssh` の URL
 

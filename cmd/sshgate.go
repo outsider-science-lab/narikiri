@@ -66,7 +66,7 @@ func sshGate(name string, origins, args []string) error {
 	host := call.Host()
 	return fmt.Errorf(`%s への ssh の接続を止めた。人間の ssh の鍵で通ってしまうため。
 - フォージの別名なら、本来のホストの HTTPS の URL を使う
-- フォージでない宛先なら、それを origin にしたリポジトリの中から実行する。origin の URL は <ホスト>:/<絶対パス> の形で書く（ssh://<ホスト>/a/b や <ホスト>:a/b は、フォージの owner/repo と見分けられない）
+- フォージでない宛先なら、それを origin にしたリポジトリの中から実行する。origin の URL は <ホスト>:/<絶対パス>、ポートがあれば [<ホスト>:<ポート>]:/<絶対パス> の形で書く（ssh://<ホスト>/a/b や <ホスト>:a/b は、フォージの owner/repo と見分けられない）
 - 設定の無いフォージなら、narikiri setup %s --host %s で設定する`, host, name, host)
 }
 

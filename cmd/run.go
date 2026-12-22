@@ -26,6 +26,9 @@ var runCmd = &cobra.Command{
 	Short: "キャラクター名義でコマンドを実行する",
 	Long: `キャラクター名義でコマンドを実行し、その終了コードをそのまま返す。
 
+名義と gh / fgj のトークンは起動したときに決まり、コマンドの中で別のリポジトリに移っても変わらない。
+別のリポジトリでコミットするときは、git -C <パス> を使うか、そこに移ってから narikiri run を呼ぶ。
+
 コマンドを実行できなかったときの終了コード:
   125  narikiri 自身の失敗（設定、キャラクター、引数、宛先など）
   126  コマンドは見つかったが起動できない
@@ -482,6 +485,7 @@ func mentionsCLI(arg string) (gh, fgj bool) {
 	if cliEnvName.MatchString(arg) {
 		return false, false
 	}
+	arg = cliEnvAssign.ReplaceAllString(arg, "")
 	if !strings.ContainsAny(arg, " \t\r\n") {
 		arg = filepath.Base(arg) // 途中のディレクトリの名前には当てない
 	}
@@ -493,6 +497,8 @@ var (
 	ghName = regexp.MustCompile(`(?i)(?:^|[^a-z])gh(?:[^a-z]|$)`)
 	// cliEnvName は、docker run -e GH_TOKEN のように、gh / fgj に渡す環境変数を書いた引数。
 	cliEnvName = regexp.MustCompile(`^(?:-e|--env=)?(?:GH|FGJ)_(?:TOKEN|ENTERPRISE_TOKEN|HOST|HOSTNAME|REPO)(?:=\S*)?$`)
+	// cliEnvAssign は、GH_DEBUG=1 のような、そのほかの環境変数の名前の部分。値は FGJ_BIN=/opt/fgj のように実行する名前でありうるので、残して見る。
+	cliEnvAssign = regexp.MustCompile(`^(?:-e|--env=)?(?:GH|FGJ)_[A-Z_]+=`)
 )
 
 // ghTokenHost は、s の先頭が、github.com のほかに gh が GH_TOKEN を送るホスト（ghe.com のサブドメインと

@@ -136,10 +136,11 @@ func TestCheckHostMismatchCLINames(t *testing.T) {
 		{"fgj.cmd"}, {"fgj.BAT"}, {"fgj-dev"}, {"fgj_dev"}, {"fgj2"}, {"fgjdev"}, {"my-fgj"}, {filepath.Join("fgj tools", "fgj-dev.exe")},
 		{"gh.cmd"}, {"gh-dev"}, {"gh_2.101"}, {"my-gh"},
 		{"env", "X=1", "fgj.cmd"}, {"timeout", "30", "fgj-dev"}, {"timeout", "30", filepath.Join("my tools", "fgj.exe")},
-		{"env", "-S", "fgj pr list"}, {"bash", "-c", `fgj "$@"`, "_"}, {"docker", "run", "-e", "FGJ_TOKEN", "tools", "fgj-dev"},
+		{"env", "-S", "fgj pr list"}, {"bash", "-c", `fgj "$@"`, "_"}, {"bash", "-c", `fgj "$@" >/dev/null`, "_"}, {"bash", "-c", `FGJ_TOKEN=$T fgj "$@"`, "_"},
+		{"FGJ.CMD"}, {"FGJ_DEV"}, {"env", "FGJ_BIN=/opt/fgj", "bash", "x.sh"}, {"env", "GH_DEBUG=1", "fgj"}, {"docker", "run", "-e", "FGJ_TOKEN", "tools", "fgj-dev"},
 	}
 	pass := [][]string{
-		{"docker", "run"}, {"docker", "run", "-e", "GH_TOKEN"}, {"docker", "run", "-eFGJ_TOKEN"}, {"docker", "run", "--env=FGJ_TOKEN=x"},
+		{"docker", "run"}, {"docker", "run", "-e", "GH_TOKEN"}, {"docker", "run", "-eFGJ_TOKEN"}, {"docker", "run", "--env=FGJ_TOKEN=x"}, {"docker", "run", "-e", "GH_DEBUG=1"},
 		{"ghc"}, {"git", "clone", "https://github.com/o/r"}, {"docker", "run", "-v", "/home/gh/data:/data"}, {"high"},
 	}
 	for want, argvs := range map[bool][][]string{true: stop, false: pass} {
@@ -308,6 +309,7 @@ func TestRunEnvFollowsGitLocation(t *testing.T) {
 		{"-C が無ければいまいる場所", []string{"git", "status"}, "fallback@example.com", forge.BlockedToken},
 		{"-C なら指した先", []string{"git", "-C", there, "status"}, "koto@example.com", "pat-dummy"},
 		{"--git-dir でも指した先", []string{"git", "--git-dir=" + filepath.Join(there, ".git"), "status"}, "koto@example.com", "pat-dummy"},
+		{"コマンドの中で移っても、起動した場所", []string{"bash", "-c", "cd '" + there + "' && git commit"}, "fallback@example.com", forge.BlockedToken},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
