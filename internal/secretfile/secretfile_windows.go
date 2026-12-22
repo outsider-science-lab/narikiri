@@ -283,8 +283,11 @@ func Check(path string) error {
 // /inheritance:r は継承された ACE しか消さず、/grant:r は列挙した trustee 自身の
 // 権限しか置き換えないので、明示的に付いた ACE は先に /reset で消す。/remove:g で
 // 個別に外す形にはしない。削除されたユーザーのものなど、アカウントに対応付けられない
-// SID を渡すと、icacls が 1332（ERROR_NONE_MAPPED）で何も直さずに失敗するため。
-// /reset はほかの指定と併用できないので、コマンドは 2 行に分かれる。
+// SID を渡すと、icacls が 1332（ERROR_NONE_MAPPED）で何も直さずに失敗するため
+// （https://code.ledyba.org/outsider-science-lab/narikiri/pulls/52）。
+// /reset はほかの指定と併用できないので、コマンドは 2 行に分かれる。1 行目の直後は
+// 親から継承した ACL だけになるので、親のほうが緩ければ 2 行目までの間は許可が広がり、
+// 所有者が自分でなく、継承でも自分に権限が付かなければ、2 行目が拒否されうる。
 // inherited は、許可対象外の ACE の中に継承された ACE が含まれていたか。含まれていれば、
 // 案内する icacls はファイルだけを直すので、親ディレクトリの DACL も同様に
 // 締めないと次の同期（git pull など）で緩さが戻ることを併せて案内する。
@@ -307,7 +310,7 @@ func insecureError(path string, inherited bool, reason string) error {
 	fmt.Fprintf(&b, ` /grant:r "*%s:(F)" "*%s:(F)" "*%s:(F)"`, system.String(), admins.String(), self.String())
 
 	if !inherited {
-		return fmt.Errorf("%s が所有者以外から触れる（%s）。次を上から順に実行して直す:\n%s", path, reason, b.String())
+		return fmt.Errorf("%s が所有者以外から触れる（%s）。次の 2 行を続けて実行して直す（1 行目だけで止めると、かえって緩くなることがある）:\n%s", path, reason, b.String())
 	}
 	// 親ディレクトリからの継承なので、ファイルだけ直しても次に config.yaml が
 	// 作り直されたとき（git pull など）に戻る。ディレクトリ側も同じ trustee で
@@ -317,7 +320,7 @@ func insecureError(path string, inherited bool, reason string) error {
 	fmt.Fprintf(&db, `icacls "%s" /inheritance:r`, dir)
 	fmt.Fprintf(&db, ` /grant:r "*%s:(OI)(CI)(F)" "*%s:(OI)(CI)(F)" "*%s:(OI)(CI)(F)"`, system.String(), admins.String(), self.String())
 	return fmt.Errorf(
-		"%s が所有者以外から触れる（%s）。次を上から順に実行して直す:\n%s\n"+
+		"%s が所有者以外から触れる（%s）。次の 2 行を続けて実行して直す（1 行目だけで止めると、かえって緩くなることがある）:\n%s\n"+
 			"これは親ディレクトリから継承された許可なので、ディレクトリ側も締めないと"+
 			"次に config.yaml が作り直されたとき（git pull など）に戻る:\n%s",
 		path, reason, b.String(), db.String())
