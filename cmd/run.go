@@ -52,6 +52,14 @@ func init() {
 // 理由は warn に出す。標準出力は実行するコマンドのものなので混ぜない。
 func runEnv(name string, argv []string, warn io.Writer) (map[string]string, error) {
 	plan, err := resolvePlan(name, gitLocation(argv)...)
+	if plan != nil && plan.NoTarget {
+		if t := targetFromArgv(argv); t.IsForge() {
+			// NoTarget は残す。コマンドが中で git を呼んだときに、人間の ssh の鍵を使わせない。
+			plan = forge.Resolve(plan.Character, t)
+			plan.NoTarget = true
+			err = nil
+		}
+	}
 	if errors.Is(err, remote.ErrNoRepository) {
 		fmt.Fprintf(warn, "narikiri: 警告: %v\n"+
 			"narikiri: 名義だけを付けて実行する。git の HTTPS の認証は接続先で選び、ssh・gh・fgj の認証は塞ぐ\n", err)
@@ -79,6 +87,66 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 		return nil, err
 	}
 	return env, nil
+}
+
+// targetFromArgv は、gh / fgj に渡した -R / --repo から宛先を読む。
+// 読めなければ空の Target を返す。fgj は、ホストが -R にも --hostname にも無ければ推測しない。
+//
+// 使うのは、ほかに宛先が無いときだけ。
+func targetFromArgv(argv []string) remote.Target {
+	var host string
+	switch commandName(argv) {
+	case "gh":
+		host = "github.com" // gh の既定。forge.Env が GH_HOST でも同じホストに固定する
+	case "fgj":
+	default:
+		return remote.Target{}
+	}
+
+	var repo string
+	for i, a := range argv {
+		if a == "--" {
+			break // ここから後はオプションではない
+		}
+		if v, ok := flagValue(argv, i, "--hostname"); ok {
+			host = v
+		} else if v, ok := repoFlagValue(argv, i); ok {
+			repo = v
+		}
+	}
+	if h := repoHost(repo); h != "" {
+		host, repo = h, strings.TrimPrefix(repo, h+"/")
+	}
+	return remote.FromCredential(host, repo)
+}
+
+// flagValue は、argv[i] が長いオプション name なら、その値を返す。値は "=" でつなぐか、次の引数に書く。
+func flagValue(argv []string, i int, name string) (string, bool) {
+	if v, ok := strings.CutPrefix(argv[i], name+"="); ok {
+		return v, true
+	}
+	if argv[i] != name {
+		return "", false
+	}
+	if i+1 == len(argv) {
+		return "", true
+	}
+	return argv[i+1], true
+}
+
+// repoFlagValue は、argv[i] が gh / fgj の -R / --repo なら、その値を返す。
+func repoFlagValue(argv []string, i int) (string, bool) {
+	if v, ok := flagValue(argv, i, "--repo"); ok {
+		return v, true
+	}
+	m := shortRepoFlag.FindStringSubmatch(argv[i])
+	if m == nil {
+		return "", false
+	}
+	if m[1] == "" && i+1 < len(argv) {
+		return argv[i+1], true
+	}
+	return m[1], true
 }
 
 // commandName は、実行するコマンドの名前をディレクトリと .exe を除いて返す。
@@ -169,27 +237,12 @@ func checkHostMismatch(resolved string, argv []string) error {
 	// PR の本文などに書いた URL を宛先と取り違えないよう、URL は api のときだけ見る。
 	isFgjAPI := isFgj && slices.Contains(argv, "api")
 	for i, a := range argv {
-		next := ""
-		if i+1 < len(argv) {
-			next = argv[i+1]
-		}
 		var host string
-		switch {
-		case strings.HasPrefix(a, "--hostname="):
-			host = strings.TrimPrefix(a, "--hostname=")
-		case a == "--hostname":
-			host = next
-		case isFgj && strings.HasPrefix(a, "--repo="):
-			host = repoHost(strings.TrimPrefix(a, "--repo="))
-		case isFgj && a == "--repo":
-			host = repoHost(next)
-		case isFgj && shortRepoFlag.MatchString(a):
-			repo := shortRepoFlag.FindStringSubmatch(a)[1]
-			if repo == "" {
-				repo = next
-			}
-			host = repoHost(repo)
-		case isFgjAPI && (strings.HasPrefix(a, "https://") || strings.HasPrefix(a, "http://")):
+		if v, ok := flagValue(argv, i, "--hostname"); ok {
+			host = v
+		} else if v, ok := repoFlagValue(argv, i); ok && isFgj {
+			host = repoHost(v)
+		} else if isFgjAPI && (strings.HasPrefix(a, "https://") || strings.HasPrefix(a, "http://")) {
 			_, rest, _ := strings.Cut(a, "://")
 			host, _, _ = strings.Cut(rest, "/")
 		}
@@ -204,7 +257,7 @@ func checkHostMismatch(resolved string, argv []string) error {
 	return nil
 }
 
-// shortRepoFlag は fgj の -R。-R<値>、-R=<値>、-dR のようにほかの短いオプションとまとめた形にも当たる。
+// shortRepoFlag は gh / fgj の -R。-R<値>、-R=<値>、-dR のようにほかの短いオプションとまとめた形にも当たる。
 var shortRepoFlag = regexp.MustCompile(`^-[a-z]*R=?(.*)$`)
 
 // repoHost は [HOST/]OWNER/REPO の HOST を返す。書かれていなければ空。

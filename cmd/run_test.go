@@ -11,6 +11,7 @@ import (
 
 	"github.com/outsider-science-lab/narikiri/internal/config"
 	"github.com/outsider-science-lab/narikiri/internal/forge"
+	"github.com/outsider-science-lab/narikiri/internal/remote"
 )
 
 // GH_TOKEN / FGJ_TOKEN にホスト名は入っていないので、内側のコマンドが別ホストを
@@ -345,5 +346,96 @@ func TestRunEnvStopsOnAmbiguousRemote(t *testing.T) {
 	t.Chdir(dir)
 	if env, err := runEnv("koto", []string{"gh", "pr", "list"}, &bytes.Buffer{}); err == nil || env != nil {
 		t.Errorf("origin が無く upstream がある場所で止めていない: err = %v, env の有無 = %t", err, env != nil)
+	}
+}
+
+// gh / fgj に渡した -R から宛先を読む。はっきり書かれていないものは推測しない。
+func TestTargetFromArgv(t *testing.T) {
+	forgejo := remote.Target{Host: "code.ledyba.org", Owner: "owner", Repo: "repo"}
+	github := remote.Target{Host: "github.com", Owner: "owner", Repo: "repo"}
+	tests := []struct {
+		argv string
+		want remote.Target
+	}{
+		{"fgj pr list -R code.ledyba.org/owner/repo", forgejo},
+		{"fgj.exe pr list -Rcode.ledyba.org/owner/repo", forgejo},
+		{"fgj pr close 1 -dR code.ledyba.org/owner/repo", forgejo},
+		{"fgj pr list --repo=code.ledyba.org/owner/repo", forgejo},
+		{"fgj pr list --repo code.ledyba.org/owner/repo", forgejo},
+		{"fgj pr list -R owner/repo --hostname code.ledyba.org", forgejo},
+		{"fgj --hostname=code.ledyba.org pr list -R owner/repo", forgejo},
+		{"fgj pr list -R other/x -R code.ledyba.org/owner/repo", forgejo}, // 後に書いたものが効く
+		{"gh pr list -R owner/repo", github},
+		{"gh pr list -R github.com/owner/repo", github},
+
+		{"fgj pr list -R owner/repo", remote.Target{}}, // どのホストか書かれていない
+		{"fgj pr list --hostname code.ledyba.org", remote.Target{}},
+		{"fgj pr list -R", remote.Target{}},
+		{"fgj pr list -R repo", remote.Target{}},
+		{"fgj pr list -R code.ledyba.org/../repo?x", remote.Target{}},
+		{"fgj pr list -- -R code.ledyba.org/owner/repo", remote.Target{}},
+		{"git diff -R code.ledyba.org/owner/repo", remote.Target{}},
+		{"make -R code.ledyba.org/owner/repo", remote.Target{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.argv, func(t *testing.T) {
+			if got := targetFromArgv(strings.Fields(tt.argv)); got != tt.want {
+				t.Errorf("targetFromArgv() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// 宛先が無ければ、fgj の -R だけで、そのホストのトークンと名義を選ぶ。
+func TestRunEnvUsesRepoFlagWithoutTarget(t *testing.T) {
+	t.Run("リポジトリの外", func(t *testing.T) { testRepoFlag(t, t.TempDir()) })
+	t.Run("remote が無いリポジトリ", func(t *testing.T) {
+		dir := t.TempDir()
+		if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v: %s", err, out)
+		}
+		testRepoFlag(t, dir)
+	})
+}
+
+func testRepoFlag(t *testing.T, dir string) {
+	t.Helper()
+	writeRunConfig(t)
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	t.Chdir(dir)
+
+	var warn bytes.Buffer
+	env, err := runEnv("koto", []string{"fgj", "pr", "list", "-R", "code.ledyba.org/owner/repo"}, &warn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env["FGJ_TOKEN"] != "pat-dummy" || env["FGJ_HOST"] != "code.ledyba.org" ||
+		env["GH_TOKEN"] != forge.BlockedToken || env["GIT_AUTHOR_EMAIL"] != "koto@example.com" {
+		t.Errorf("-R の宛先の認証と名義になっていない: %v", env)
+	}
+	if warn.Len() != 0 {
+		t.Errorf("宛先が分かったのに警告した: %s", warn.String())
+	}
+	// gh / fgj が中で git を呼んでも、人間の ssh の鍵には落とさない。
+	if !strings.HasPrefix(env["GIT_SSH_COMMAND"], forge.BlockedSSHPrefix) {
+		t.Errorf("ssh が塞がれていない: %q", env["GIT_SSH_COMMAND"])
+	}
+
+	// -R と --hostname が食い違えば、トークンを別のホストへ送らないよう止める。
+	if _, err := runEnv("koto", []string{"fgj", "pr", "list", "-R", "code.ledyba.org/owner/repo", "--hostname", "git.example.com"}, &warn); err == nil {
+		t.Error("-R と --hostname が食い違っているのに止めていない")
+	}
+}
+
+// リポジトリの中では、これまでどおり origin で決める。
+func TestRunEnvPrefersOriginToRepoFlag(t *testing.T) {
+	writeRunConfig(t)
+	t.Chdir(initRepo(t, "https://git.example.com/owner/repo.git"))
+	env, err := runEnv("koto", []string{"fgj", "pr", "list", "-R", "code.ledyba.org/owner/repo"}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env["FGJ_TOKEN"] != forge.BlockedToken {
+		t.Error("origin があるのに、-R の宛先のトークンを渡している")
 	}
 }
