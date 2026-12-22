@@ -1,26 +1,27 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/outsider-science-lab/narikiri/internal/remote"
+	"github.com/outsider-science-lab/narikiri/internal/config"
+	"github.com/outsider-science-lab/narikiri/internal/forge"
 )
 
 var resolveCmd = &cobra.Command{
 	Use:   "resolve <character>",
 	Short: "宛先と名義の判定結果を出す（トークンは発行しない）",
-	Long: `origin から判定した宛先と、注入する名義・環境変数名を表示する。
+	Long: `--host / --repo か origin から判定した宛先と、注入する名義・環境変数名を表示する。
+run のコマンドに書いた宛先（gh -R など）は反映しない。
 
 トークンは発行も表示もしない。worktree が想定と違う owner に解決されていないかを
 確かめるためのもので、値を端末に残さずに済む。`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		plan, err := resolvePlan(args[0])
-		if err != nil && !errors.Is(err, remote.ErrNoRepository) {
+		plan, err := resolvePlan(args[0], nil)
+		if plan == nil {
 			return err
 		}
 
@@ -42,15 +43,15 @@ var resolveCmd = &cobra.Command{
 			fmt.Fprintf(out, "env:        %s\n", strings.Join(env, ", "))
 		}
 
-		if plan.NoTarget {
-			fmt.Fprintf(out, "\n注意: 宛先が無いので、gh / fgj は塞ぐ。git の認証は接続先で選ぶ\n")
-		}
 		if err != nil {
-			fmt.Fprintf(out, "理由: %v\n", err)
+			fmt.Fprintf(out, "\n注意: %v\n", err)
 		}
 		if plan.Target.IsForge() && plan.Forge == nil {
-			fmt.Fprintf(out, "\n注意: %s は %s の設定を持っていない（`narikiri setup %s --host %s`）\n",
+			fmt.Fprintf(out, "\n注意: %s は %s の設定を持っていない（`narikiri setup %s --host %s`。フォージの別名なら、本来のホストの HTTPS の URL を使う）\n",
 				plan.Character.Name, plan.Target.Host, plan.Character.Name, plan.Target.Host)
+		}
+		if plan.Kind() == config.KindGitHubApp && plan.Target.Owner == "" {
+			fmt.Fprintf(out, "\n注意: %v\n", &forge.NoOwnerError{Host: plan.Target.Host})
 		}
 		return nil
 	},

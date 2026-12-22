@@ -24,7 +24,7 @@ GitHub では App のインストールがこれに相当するので、この�
 	Example: `  narikiri grant sakurai-koto --repo outsider-science-lab/narikiri --host code.ledyba.org`,
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		plan, err := resolvePlan(args[0])
+		plan, err := resolvePlan(args[0], nil)
 		if err != nil {
 			return err
 		}

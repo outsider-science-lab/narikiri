@@ -29,7 +29,6 @@ const BlockedSSHPrefix = `f() { echo "narikiri: `
 type Plan struct {
 	Character *config.Character
 	Target    remote.Target
-	NoTarget  bool          // 宛先そのものが無い（リポジトリの外か、remote が 1 つも無い）。フォージでない origin とは区別する
 	Forge     *config.Forge // 宛先がフォージでない、または設定が無ければ nil
 	Identity  config.Identity
 
@@ -65,12 +64,7 @@ func (p *Plan) TokenEnv() []string {
 // このとき名義だけは fallback_identity から設定するので、
 // 呼び出し側はどのリポジトリでも一様にラッパー経由でコマンドを実行できる。
 func Resolve(c *config.Character, t remote.Target) *Plan {
-	p := &Plan{Character: c, Target: t}
-	if t.IsForge() {
-		p.Forge = c.Forges[t.Host]
-	}
-	p.Identity = c.Identity(t.Host)
-	return p
+	return &Plan{Character: c, Target: t, Forge: c.Forges[t.Host], Identity: c.Identity(t.Host)}
 }
 
 // Token はこの宛先の認証トークンを返す。宛先がフォージでなければ空を返す。

@@ -17,7 +17,7 @@ var tokenCmd = &cobra.Command{
 値が端末とスクロールバックに残るので、宛先の確認だけなら resolve を使う。`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		plan, err := resolvePlan(args[0])
+		plan, err := resolvePlan(args[0], nil)
 		if err != nil {
 			return err
 		}

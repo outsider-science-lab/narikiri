@@ -46,11 +46,10 @@ func TestRunExitCode(t *testing.T) {
 	writeRunConfig(t)
 	repo := initRepo(t, "https://code.ledyba.org/owner/repo.git")
 	ambiguous := initRepo(t, "https://code.ledyba.org/owner/repo.git")
-	if out, err := exec.Command("git", "-C", ambiguous, "remote", "rename", "origin", "other").CombinedOutput(); err != nil {
-		t.Fatalf("git remote rename: %v: %s", err, out)
-	}
+	gitIn(t, ambiguous, "remote", "rename", "origin", "other")
 	files := t.TempDir()
 	bad := writeExecutable(t, files, "bad.exe")
+	fgj := writeExecutable(t, files, "fgj.exe") // 起動する前に止まるので、本物でなくてよい
 
 	exit := func(code string) []string {
 		return []string{"run", "koto", "--", "git", "-c", "alias.x=!exit " + code, "x"}
@@ -71,8 +70,10 @@ func TestRunExitCode(t *testing.T) {
 		{"知らないフラグ", repo, []string{"run", "--bogus", "koto", "--", "git", "--version"}, 125},
 		{"設定が読めない", repo, []string{"--config", filepath.Join(files, "no-such.yaml"), "run", "koto", "--", "git", "--version"}, 125},
 		{"--repo の形が違う", repo, []string{"run", "--repo", "owner", "koto", "--", "git", "--version"}, 125},
-		{"宛先を決められない", ambiguous, []string{"run", "koto", "--", "git", "--version"}, 125},
-		{"ホストのずれ", repo, []string{"run", "koto", "--", "git", "--hostname", "example.invalid"}, 125},
+		{"--repo だけでホストを決められない", ambiguous, []string{"run", "--repo", "owner/repo", "koto", "--", "git", "--version"}, 125},
+		{"ホストのずれ", repo, []string{"run", "--host", "code.ledyba.org", "--repo", "owner/repo", "koto", "--", fgj, "--hostname", "example.invalid"}, 125},
+
+		{"origin が無く、ほかの remote だけがある", ambiguous, []string{"run", "koto", "--", "git", "--version"}, 0},
 
 		{"名前のコマンドが無い", repo, []string{"run", "koto", "--", "narikiri-no-such-command"}, 127},
 		{"パスのコマンドが無い", repo, []string{"run", "koto", "--", filepath.Join(files, "no-such")}, 127},

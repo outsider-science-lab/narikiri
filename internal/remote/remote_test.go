@@ -1,9 +1,9 @@
 package remote
 
 import (
-	"errors"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -45,6 +45,10 @@ func TestIsForge(t *testing.T) {
 	}
 	if Parse("backup:/srv/git/outsider-science-lab/narikiri").IsForge() {
 		t.Error("backup: の絶対パスはフォージ扱いしてはいけない")
+	}
+	// Forgejo のトークンはホストだけで決まる。
+	if !(Target{Host: "code.ledyba.org"}).IsForge() {
+		t.Error("ホストだけが分かっている宛先も、フォージとして扱うべき")
 	}
 }
 
@@ -88,20 +92,20 @@ func TestFromGitWithOtherRemoteOnly(t *testing.T) {
 	isolateGit(t)
 	dir := gitInit(t, "upstream")
 
-	// gh は upstream からも宛先を拾うので、フォージ無しとして通してはいけない。
-	if got, _, err := FromGit("-C", dir); err == nil || errors.Is(err, ErrNoRepository) {
-		t.Errorf("origin が無く upstream があるリポジトリでは、ErrNoRepository でないエラーにするべき: %+v, %v", got, err)
+	// gh は upstream からも宛先を拾うので、フォージ無しとして黙って通してはいけない。
+	if got, _, err := FromGit("-C", dir); got != (Target{}) || err == nil || !strings.Contains(err.Error(), "origin が無く、ほかの remote（upstream）がある") {
+		t.Errorf("origin が無く upstream があるリポジトリでは、理由を示すエラーにするべき: %+v, %v", got, err)
 	}
 }
 
 func TestFromGitOutsideRepository(t *testing.T) {
 	isolateGit(t)
-	// 呼び出し側が、宛先の候補を選べないだけの場合と区別できるようにする。
 	dir := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", dir)
-	_, _, err := FromGit("-C", dir)
-	if !errors.Is(err, ErrNoRepository) {
-		t.Errorf("git リポジトリの外では ErrNoRepository にするべき: %v", err)
+	t.Setenv("LC_ALL", "C")
+	got, _, err := FromGit("-C", dir)
+	if got != (Target{}) || err == nil || !strings.Contains(err.Error(), "not a git repository") {
+		t.Errorf("git リポジトリの外では、git の理由を添えたエラーにするべき: %+v, %v", got, err)
 	}
 }
 

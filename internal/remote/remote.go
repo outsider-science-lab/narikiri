@@ -10,19 +10,15 @@ import (
 	"strings"
 )
 
-// Target は origin から読み取れた宛先。
-// フォージとして解釈できなかった場合は Host が空になる。
+// Target は宛先。フォージとして解釈できなかった場合は Host が空になる。
 type Target struct {
 	Host  string // 例 "github.com", "code.ledyba.org"。フォージでなければ空
-	Owner string
+	Owner string // ホストしか分からなければ、Owner と Repo は空。Forgejo のトークンはホストだけで選べる
 	Repo  string
 }
 
-// IsForge は、この宛先がフォージ上のリポジトリとして解決できたかを返す。
-func (t Target) IsForge() bool { return t.Host != "" && t.Owner != "" }
-
-// ErrNoRepository は、git がリポジトリを開けず、origin を読めなかったことを表す。
-var ErrNoRepository = errors.New("git リポジトリを開けない")
+// IsForge は、この宛先がフォージとして解決できたかを返す。
+func (t Target) IsForge() bool { return t.Host != "" }
 
 // FromGit は origin の URL を読んで解析する。
 //
@@ -31,10 +27,9 @@ var ErrNoRepository = errors.New("git リポジトリを開けない")
 // linked worktree や submodule の中でも、git 自身がそこの設定を解決するので追加の処理は要らない。
 //
 // remote が1つも無いリポジトリ（git init しただけ、など）では、空の Target と空の URL を返す。
-// git リポジトリの外では ErrNoRepository を返す。続けられるかどうかは呼び出し側が決める。
-// origin は無いが他の remote があるリポジトリでは、それ以外のエラーにする。
-// gh は origin 以外の remote（upstream など）からも宛先を拾うので、そこをフォージ無しとして
-// 通すと、宛先があるのに認証だけが塞がれた状態で gh が動いてしまう。
+// git リポジトリの外と、origin は無いがほかの remote があるリポジトリでは、理由を示すエラーを返す。
+// 続けられるかどうかは呼び出し側が決める。後の場合も空の Target だけを返すと、
+// gh は origin 以外の remote（upstream など）からも宛先を拾うのに、塞がれた理由が分からない。
 func FromGit(gitOpts ...string) (Target, string, error) {
 	git := func(args ...string) ([]byte, error) {
 		return exec.Command("git", slices.Concat(gitOpts, args)...).Output()
@@ -50,13 +45,12 @@ func FromGit(gitOpts ...string) (Target, string, error) {
 			return Target{}, "", fmt.Errorf("remote の一覧を読めない: %w", err)
 		}
 		if names := strings.Fields(string(remotes)); len(names) > 0 {
-			return Target{}, "", fmt.Errorf("origin が無く、他の remote（%s）がある。宛先を判定できないので --repo / --host を渡す",
-				strings.Join(names, ", "))
+			return Target{}, "", fmt.Errorf("origin が無く、ほかの remote（%s）がある", strings.Join(names, ", "))
 		}
 		return Target{}, "", nil
 	}
 	if exitErr != nil && exitErr.ExitCode() == 128 {
-		return Target{}, "", fmt.Errorf("%w: %s", ErrNoRepository, strings.TrimSpace(string(exitErr.Stderr)))
+		return Target{}, "", fmt.Errorf("git リポジトリを開けない: %s", strings.TrimSpace(string(exitErr.Stderr)))
 	}
 	if err != nil {
 		return Target{}, "", fmt.Errorf("origin の URL を読めない: %w", err)
