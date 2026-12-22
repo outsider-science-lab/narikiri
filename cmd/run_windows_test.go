@@ -3,12 +3,21 @@
 package cmd
 
 import (
+	"bufio"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 func init() {
@@ -16,6 +25,35 @@ func init() {
 		for _, a := range args {
 			os.Stdout.WriteString(a + "\x00")
 		}
+	}
+
+	// 残っても、いつかは終わるようにしておく。
+	const life = time.Minute
+
+	// 子を起動し、自分と子の PID を書き出す。標準入力から 1 行届くか、閉じたら、渡された終了コードで終わる。
+	testPrograms["test-parent"] = func(args []string) {
+		time.AfterFunc(life, func() { os.Exit(1) })
+		c := exec.Command(os.Args[0], "test-sleep")
+		if err := c.Start(); err != nil {
+			panic(err)
+		}
+		fmt.Println(os.Getpid(), c.Process.Pid)
+		bufio.NewReader(os.Stdin).ReadString('\n')
+		code, _ := strconv.Atoi(args[0])
+		os.Exit(code)
+	}
+	testPrograms["test-sleep"] = func([]string) { time.Sleep(life) }
+
+	// 割り込みを受けても、標準入力から 1 行届くまで終わらない。
+	testPrograms["test-interrupt"] = func([]string) {
+		time.AfterFunc(life, func() { os.Exit(1) })
+		interrupted := make(chan os.Signal, 1)
+		signal.Notify(interrupted, os.Interrupt)
+		fmt.Println("ready")
+		<-interrupted
+		fmt.Println("interrupted")
+		bufio.NewReader(os.Stdin).ReadString('\n')
+		os.Exit(42)
 	}
 }
 
@@ -175,5 +213,227 @@ func TestCommandLine(t *testing.T) {
 		if got := commandLine(tt.path, []string{"x", "*", "a", "a b", `a"b\`}); got != tt.want {
 			t.Errorf("commandLine(%q) = %q, want %q", tt.path, got, tt.want)
 		}
+	}
+}
+
+// running は、起動したままの narikiri。
+type running struct {
+	*exec.Cmd
+	stdin io.WriteCloser
+	lines chan string
+}
+
+// startRun は、テストのバイナリを narikiri として dir で起動し、koto で argv を実行する。テストの終わりに止める。
+func startRun(t *testing.T, dir string, flags uint32, argv ...string) *running {
+	t.Helper()
+	c := exec.Command(os.Args[0], append([]string{"--config", configPath, "run", "koto", "--"}, argv...)...)
+	c.Dir = dir
+	c.Env = append(os.Environ(), asNarikiri+"=1")
+	c.Stderr = os.Stderr
+	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
+	stdin, err := c.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := c.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		stdin.Close()
+		c.Process.Kill()
+		c.Wait()
+	})
+
+	lines := make(chan string, 10)
+	go func() {
+		defer close(lines)
+		for s := bufio.NewScanner(stdout); s.Scan(); {
+			lines <- s.Text()
+		}
+	}()
+	return &running{c, stdin, lines}
+}
+
+// line は、コマンドが標準出力に書いた次の行を返す。
+func (r *running) line(t *testing.T) string {
+	t.Helper()
+	select {
+	case s, ok := <-r.lines:
+		if !ok {
+			t.Fatal("コマンドの標準出力が、途中で閉じた")
+		}
+		return s
+	case <-time.After(30 * time.Second):
+		t.Fatal("コマンドの出力が、30 秒待っても来ない")
+	}
+	return ""
+}
+
+// finish は、コマンドに 1 行送って終わらせ、narikiri の終了コードを返す。
+func (r *running) finish(t *testing.T) uint32 {
+	t.Helper()
+	if _, err := io.WriteString(r.stdin, "\n"); err != nil {
+		t.Fatal(err)
+	}
+	r.Wait()
+	return r.ProcessState.Sys().(syscall.WaitStatus).ExitCode
+}
+
+// openProcesses は、test-parent が書き出した PID のプロセスを、その順に開く。テストの終わりに、残っていれば止める。
+func openProcesses(t *testing.T, pids string) []windows.Handle {
+	t.Helper()
+	var handles []windows.Handle
+	for _, field := range strings.Fields(pids) {
+		pid, err := strconv.ParseUint(field, 10, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_TERMINATE, false, uint32(pid))
+		if err != nil {
+			t.Fatalf("PID %d を開けない: %v", pid, err)
+		}
+		t.Cleanup(func() {
+			windows.TerminateProcess(h, 1)
+			exits(h, 10*time.Second)
+			windows.CloseHandle(h)
+		})
+		handles = append(handles, h)
+	}
+	return handles
+}
+
+// exits は、プロセス h が timeout までに終わるかを返す。
+func exits(h windows.Handle, timeout time.Duration) bool {
+	event, err := windows.WaitForSingleObject(h, uint32(timeout.Milliseconds()))
+	return err == nil && event == windows.WAIT_OBJECT_0
+}
+
+// nestedRun は、argv を narikiri run の中の narikiri run で実行する形にする。
+func nestedRun(argv ...string) []string {
+	return append([]string{os.Args[0], "--config", configPath, "run", "koto", "--"}, argv...)
+}
+
+// narikiri だけを強制終了しても、中のコマンドとその子が残らない。
+func TestRunKillEndsCommand(t *testing.T) {
+	writeRunConfig(t)
+	repo := initRepo(t, "https://code.ledyba.org/owner/repo.git")
+	parent := []string{os.Args[0], "test-parent", "0"}
+	tests := map[string][]string{
+		"コマンドを直接": parent,
+		"入れ子":     nestedRun(parent...),
+	}
+	for i, bash := range gitBashes(t) {
+		// MSYS のプロセスは、許されていれば、起動するものを自分からジョブの外に出す。
+		tests[fmt.Sprintf("Git Bash から %d", i)] = []string{bash, "-c", `"$@"; exit`, "_", filepath.ToSlash(os.Args[0]), "test-parent", "0"}
+	}
+	for name, argv := range tests {
+		t.Run(name, func(t *testing.T) {
+			r := startRun(t, repo, 0, argv...)
+			processes := openProcesses(t, r.line(t))
+			if err := r.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			for i, h := range processes {
+				if !exits(h, 10*time.Second) {
+					t.Errorf("narikiri を強制終了しても、%sが残っている", []string{"コマンド", "コマンドの子"}[i])
+				}
+			}
+		})
+	}
+}
+
+// コマンドが自分で終わったときは、git の fsmonitor のように、コマンドが残したプロセスを止めない。
+func TestRunLeavesDaemon(t *testing.T) {
+	writeRunConfig(t)
+	repo := initRepo(t, "https://code.ledyba.org/owner/repo.git")
+	for _, tt := range []struct {
+		name string
+		argv []string
+		want uint32
+	}{
+		{"終了コード 0", []string{os.Args[0], "test-parent", "0"}, 0},
+		{"終了コード 3", []string{os.Args[0], "test-parent", "3"}, 3},
+		{"入れ子", nestedRun(os.Args[0], "test-parent", "3"), 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := startRun(t, repo, 0, tt.argv...)
+			daemon := openProcesses(t, r.line(t))[1]
+			if got := r.finish(t); got != tt.want {
+				t.Errorf("終了コード = %d, want %d", got, tt.want)
+			}
+			if exits(daemon, time.Second) {
+				t.Error("コマンドが残したプロセスが、narikiri と一緒に終わった")
+			}
+		})
+	}
+}
+
+// needConsole は、割り込みを送れるコンソールが無ければ、テストを飛ばす。
+func needConsole(t *testing.T) {
+	t.Helper()
+	console, err := os.OpenFile("CONOUT$", os.O_RDWR, 0)
+	if err != nil {
+		t.Skipf("コンソールが無いので、割り込みを送れない: %v", err)
+	}
+	console.Close()
+}
+
+// interrupt は、CREATE_NEW_PROCESS_GROUP で起動した r のグループにだけ、割り込みを送る。r が生きているうちに呼ぶ。
+// 新しいグループには Ctrl+C を送れないので、Ctrl+Break にする。Go は、どちらも os.Interrupt にする。
+func (r *running) interrupt(t *testing.T) {
+	t.Helper()
+	if err := windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, uint32(r.Process.Pid)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 割り込みでは、narikiri は先に終わらず、コマンドの終了を待って、その終了コードを返す。
+func TestRunWaitsForInterruptedCommand(t *testing.T) {
+	needConsole(t)
+	writeRunConfig(t)
+	r := startRun(t, initRepo(t, "https://code.ledyba.org/owner/repo.git"), windows.CREATE_NEW_PROCESS_GROUP, os.Args[0], "test-interrupt")
+	if got := r.line(t); got != "ready" {
+		t.Fatalf("コマンドの出力 = %q, want ready", got)
+	}
+	r.interrupt(t)
+	if got := r.line(t); got != "interrupted" {
+		t.Fatalf("コマンドの出力 = %q, want interrupted", got)
+	}
+	if got := r.finish(t); got != 42 {
+		t.Errorf("終了コード = %#x, want 42", got)
+	}
+}
+
+// コマンドを起動する前の、トークンの取得を待つ間は、割り込みで narikiri がふつうに終わる。
+func TestRunInterruptWhileWaitingForToken(t *testing.T) {
+	needConsole(t)
+	writeRunConfig(t)
+	addGitHubApp(t)
+	proxy, conns := newSilentProxy(t) // 接続を 10 秒で切る。それより先に終わることを見る
+	for name, value := range map[string]string{"HTTPS_PROXY": proxy, "NO_PROXY": ""} {
+		t.Setenv(name, value)
+	}
+	gh := writeExecutable(t, t.TempDir(), "gh.exe") // 起動する前に終わるので、本物でなくてよい
+
+	r := startRun(t, initRepo(t, "https://github.com/owner/repo.git"), windows.CREATE_NEW_PROCESS_GROUP, gh, "pr", "list")
+	for deadline := time.Now().Add(9 * time.Second); conns.Load() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("トークンを取りに行かない")
+		}
+	}
+	r.interrupt(t)
+	done := make(chan struct{})
+	go func() { r.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("割り込みを受けても、トークンの取得を待ち続けている")
+	}
+	if got := uint32(r.ProcessState.ExitCode()); got != uint32(windows.STATUS_CONTROL_C_EXIT) {
+		t.Errorf("終了コード = %#x, want %#x", got, uint32(windows.STATUS_CONTROL_C_EXIT))
 	}
 }

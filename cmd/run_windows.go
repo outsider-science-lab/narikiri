@@ -4,19 +4,33 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // Windows の syscall.Exec はスタブで EWINDOWS を返すだけなので、プロセス置換ができない。
-// 子プロセスとして起動し、ラッパーが終了を待つ形になる。ラッパーが親として残る分、
-// シグナルは Unix 版のようにコマンド自身へそのまま伝わらない。終了コードだけは
-// exec.ExitError から取り出して伝播する。
+// 子プロセスとして起動して終了を待ち、Unix 版のように置き換わったのと同じに見えるようにする。
+// 引数はそのまま届け、narikiri が終わればコマンドも終わらせ、終了コードはコマンドのものを返す。
 func execCommand(path string, args []string, environ []string) error {
+	err := runCommand(path, args, environ)
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		os.Exit(ee.ExitCode())
+	}
+	return err
+}
+
+// runCommand は、コマンドを起動して終了を待つ。defer を飛ばさないよう、この中では os.Exit を呼ばない。
+func runCommand(path string, args []string, environ []string) error {
 	c := exec.Command(path, args[1:]...)
 	c.Args = args // argv[0] を保つ
 	c.SysProcAttr = &syscall.SysProcAttr{CmdLine: commandLine(path, args)}
@@ -24,18 +38,55 @@ func execCommand(path string, args []string, environ []string) error {
 	c.Stdin = os.Stdin
 	c.Stdout = os.Stdout
 	c.Stderr = os.Stderr
+
+	release, err := killTogether()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "narikiri: 警告: %v。narikiri だけを強制終了すると、コマンドが残る\n", err)
+	} else {
+		defer release()
+	}
+
+	// Ctrl+C などは、同じコンソールのコマンドにも直接届く。narikiri は受け取るだけにして、コマンドの終了を待つ。
+	// 登録は、起動の直前にする。早いと、トークンの取得を待つ間に Ctrl+C で止められなくなる。
+	signal.Notify(make(chan os.Signal, 1), os.Interrupt, syscall.SIGTERM)
+
 	// 126 は「コマンドは実行されていない」と読むので、起動した後の失敗には付けない。
 	if err := c.Start(); err != nil {
 		return &codedError{exitCannotRun, err}
 	}
-	if err := c.Wait(); err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			os.Exit(ee.ExitCode())
-		}
-		return err
+	return c.Wait()
+}
+
+// killTogether は、narikiri 自身をジョブオブジェクトに入れ、narikiri がどう終わっても、
+// この後に起動したプロセスが、孫も含めてすべて終わるようにする。
+//
+// コマンドが自分で終わったら、release で外す。外さないと、git の fsmonitor のような、コマンドが残した常駐プロセスまで止まる。
+//
+// ジョブから抜けることは許さない（JOB_OBJECT_LIMIT_BREAKAWAY_OK を付けない）。
+// 許すと、MSYS のプロセスが起動するものは自分から抜け、強制終了で残る。
+func killTogether() (release func(), err error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return nil, fmt.Errorf("ジョブオブジェクトを作れない: %w", err)
 	}
-	return nil
+	if err := setJobLimits(job, windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE); err != nil {
+		windows.CloseHandle(job)
+		return nil, fmt.Errorf("ジョブオブジェクトを設定できない: %w", err)
+	}
+	if err := windows.AssignProcessToJobObject(job, windows.CurrentProcess()); err != nil {
+		windows.CloseHandle(job)
+		return nil, fmt.Errorf("ジョブオブジェクトに入れない: %w", err)
+	}
+	// ハンドルは閉じない。制限を外す前に閉じると、narikiri 自身も終わる。
+	return func() { setJobLimits(job, 0) }, nil
+}
+
+func setJobLimits(job windows.Handle, flags uint32) error {
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	info.BasicLimitInformation.LimitFlags = flags
+	_, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
+	return err
 }
 
 // commandLine は、args を 1 本のコマンドラインにする。Go の既定の形でよければ、空を返す。
