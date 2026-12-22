@@ -65,7 +65,9 @@ App を新しい org に入れても設定を触らずにそこで動く。
 
 `narikiri run` を付けずに実行した `git` / `gh` / `fgj` は、人間の名義と認証で動く。
 AI エージェントの環境変数に次の値を入れておくと、付け忘れた操作は失敗し、`narikiri run` を付けたときだけ
-キャラクターの名義と認証に置き換わる。Claude Code では `settings.json` の `env` に書く。
+キャラクターの名義と認証に置き換わる。
+
+Claude Code では、`~/.claude/settings.json` の `env` に書く。
 
 ```json
 {
@@ -84,6 +86,27 @@ AI エージェントの環境変数に次の値を入れておくと、付け�
   "GIT_CONFIG_KEY_1": "credential.helper",
   "GIT_CONFIG_VALUE_1": "!f() { echo \"narikiri: narikiri run キャラクター -- git … の形で実行する\" >&2; echo quit=1; }; f"
 }
+```
+
+Codex では、同じ値を `~/.codex/config.toml` に書く。`shell_environment_policy` の `include_only` を使っている場合は、
+ここに挙げた名前も加える（一致しない変数は、`set` で入れたものも取り除かれる）。
+
+```toml
+[shell_environment_policy.set]
+GIT_AUTHOR_NAME = ""
+GIT_AUTHOR_EMAIL = "narikiri run キャラクター -- git … の形で実行する"
+GIT_COMMITTER_NAME = ""
+GIT_COMMITTER_EMAIL = "narikiri run キャラクター -- git … の形で実行する"
+GH_TOKEN = "narikiri-blocked"
+GH_ENTERPRISE_TOKEN = "narikiri-blocked"
+FGJ_TOKEN = "narikiri-blocked"
+GIT_SSH_COMMAND = "f() { echo \"narikiri: narikiri run キャラクター -- git … の形で実行する\" >&2; exit 1; }; f"
+GIT_SSH_VARIANT = "ssh"
+GIT_CONFIG_COUNT = "2"
+GIT_CONFIG_KEY_0 = "credential.helper"
+GIT_CONFIG_VALUE_0 = ""
+GIT_CONFIG_KEY_1 = "credential.helper"
+GIT_CONFIG_VALUE_1 = "!f() { echo \"narikiri: narikiri run キャラクター -- git … の形で実行する\" >&2; echo quit=1; }; f"
 ```
 
 - 止まるもの: コミットを作る操作（`commit`・`merge`・`rebase`・`stash` など）、`ssh` の接続、HTTPS の認証、`gh` / `fgj`

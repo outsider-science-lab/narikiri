@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +31,32 @@ func readmeBlockEnv(t *testing.T) map[string]string {
 		t.Fatal(err)
 	}
 	return env
+}
+
+// Codex 用の設定例は、Claude Code 用と同じ値にする。
+func TestReadmeCodexEnvMatches(t *testing.T) {
+	buf, err := os.ReadFile(filepath.Join("..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(strings.ReplaceAll(string(buf), "\r\n", "\n"), "```toml\n[shell_environment_policy.set]\n")
+	src, _, closed := strings.Cut(rest, "```")
+	if !ok || !closed {
+		t.Fatal("README に toml の設定例が無い")
+	}
+	got := map[string]string{}
+	for line := range strings.Lines(src) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), " = ")
+		// ここで使う範囲では、TOML の基本文字列と JSON の文字列は同じ書き方になる。
+		var s string
+		if err := json.Unmarshal([]byte(value), &s); err != nil {
+			t.Fatalf("%q を読めない: %v", line, err)
+		}
+		got[name] = s
+	}
+	if want := readmeBlockEnv(t); !maps.Equal(got, want) {
+		t.Errorf("Codex 用の値 = %q, want %q", got, want)
+	}
 }
 
 // 塞いだ環境では、人間の名義と認証が手元に揃っていても、付け忘れた操作はそれを使わずに止まる。
