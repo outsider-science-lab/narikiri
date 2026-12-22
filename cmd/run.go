@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,18 +27,32 @@ var runCmd = &cobra.Command{
   narikiri run sakurai-koto -- fgj pr create`,
 	Args: cobra.MinimumNArgs(2),
 	RunE: func(_ *cobra.Command, args []string) error {
+		// コマンドが無ければ、トークンを取りに行かずに終わる。
+		path, err := exec.LookPath(args[1])
+		if err != nil {
+			return &codedError{lookPathExitCode(err), err}
+		}
+
 		env, err := runEnv(args[0], args[1:], os.Stderr)
 		if err != nil {
 			return err
 		}
 
-		path, err := exec.LookPath(args[1])
-		if err != nil {
-			return err
+		if err := execCommand(path, args[1:], mergeEnv(dropBlockedSSH(os.Environ()), env)); err != nil {
+			return &codedError{exitCannotRun, err}
 		}
-
-		return execCommand(path, args[1:], mergeEnv(dropBlockedSSH(os.Environ()), env))
+		return nil
 	},
+}
+
+// lookPathExitCode は、exec.LookPath の失敗の終了コードを返す。
+// パスで指したコマンドが無いときは、ErrNotFound ではなく fs.ErrNotExist が返ることがある。
+// それ以外（実行権が無い、exec.ErrDot など）は、見つかったが起動できないもの。
+func lookPathExitCode(err error) int {
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		return exitNotFound
+	}
+	return exitCannotRun
 }
 
 func init() {
