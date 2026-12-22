@@ -32,6 +32,10 @@ type Plan struct {
 	NoTarget  bool          // 宛先そのものが無い（リポジトリの外か、remote が 1 つも無い）。フォージでない origin とは区別する
 	Forge     *config.Forge // 宛先がフォージでない、または設定が無ければ nil
 	Identity  config.Identity
+
+	// NeedsToken は、この実行に認証が要るかどうか。立てると、Env は Token と同じだけ待ち、
+	// 前に取れなかったことの覚え書きを信じない。
+	NeedsToken bool
 }
 
 // Kind は宛先の種類。フォージとして扱わない場合は空。
@@ -73,18 +77,28 @@ func Resolve(c *config.Character, t remote.Target) *Plan {
 //
 // 宛先がフォージなのにトークンを用意できない場合は、何が足りないのかを名指しするエラーを返す。
 func (p *Plan) Token(ctx context.Context, cache *tokencache.Cache) (string, error) {
+	return p.token(ctx, cache, true)
+}
+
+// token は、Token と Env の共通部分。needsToken の意味は Plan.NeedsToken と同じ。
+func (p *Plan) token(ctx context.Context, cache *tokencache.Cache, needsToken bool) (token string, err error) {
 	switch p.Kind() {
 	case config.KindGitHubApp:
-		return githubToken(ctx, p, cache)
+		token, err = githubToken(ctx, p, cache, needsToken)
 	case config.KindForgejo:
-		return forgejoToken(p)
+		token, err = forgejoToken(p)
+	default:
+		if p.Target.IsForge() {
+			err = fmt.Errorf(
+				"%s は %s の設定を持っていない（`narikiri setup %s --host %s`）",
+				p.Character.Name, p.Target.Host, p.Character.Name, p.Target.Host)
+		}
 	}
-	if p.Target.IsForge() {
-		return "", fmt.Errorf(
-			"%s は %s の設定を持っていない（`narikiri setup %s --host %s`）",
-			p.Character.Name, p.Target.Host, p.Character.Name, p.Target.Host)
+	// 空のままエラーなしで返すと、認証が塞がれたことに誰も気付けない。
+	if p.Forge != nil && token == "" && err == nil {
+		err = fmt.Errorf("%s から受け取ったトークンが空", p.Target.Host)
 	}
-	return "", nil
+	return token, err
 }
 
 // Credential は、git の credential helper が返す username とトークンを返す。
@@ -158,7 +172,7 @@ func HTTPSRewrites(c *config.Character, urls []string) []GitConfig {
 // commit や rebase のような手元の操作はそのまま動く。tokenErr はそのときの理由で、
 // 認証エラーだけでは何が足りないのか分からないので、呼び出し側が利用者に見せる。
 func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache) (env map[string]string, tokenErr error) {
-	token, tokenErr := p.Token(ctx, cache)
+	token, tokenErr := p.token(ctx, cache, p.NeedsToken)
 
 	env = map[string]string{
 		"GIT_AUTHOR_NAME":     p.Identity.Name,

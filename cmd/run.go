@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/outsider-science-lab/narikiri/internal/config"
 	"github.com/outsider-science-lab/narikiri/internal/forge"
 	"github.com/outsider-science-lab/narikiri/internal/remote"
 	"github.com/outsider-science-lab/narikiri/internal/tokencache"
@@ -111,6 +112,8 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 		urls = append(urls, r.URL)
 	}
 
+	// gh は手元の操作ではないので、待たせてもトークンを取りに行く。
+	plan.NeedsToken = commandName(argv) == "gh"
 	env, tokenErr := plan.Env(ctx(), cache)
 	// ssh の関門も git の設定も、トークンを用意できなくても要る。下の分岐より後に置くと、そのときだけ人間の認証で通ってしまう。
 	if err := putSSHGate(env, name, nonForgeOrigins(remotes), gitOpts); err != nil {
@@ -122,7 +125,10 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 	if tokenErr != nil {
 		// 渡るのは forge.BlockedToken だけで漏れるものが無いので、宛先のずれは検査しない。
 		note := "この宛先への、認証の要る操作（push、gh、fgj など）は失敗する"
-		if plan.Forge != nil {
+		switch plan.Kind() {
+		case config.KindGitHubApp:
+			note = "`gh` など、この宛先のトークンを使う操作は失敗する（git の HTTPS の認証は、接続するときに取り直す）"
+		case config.KindForgejo:
 			note = "gh・fgj の認証は塞ぐ。git の認証は、接続するときに取り直す"
 		}
 		fmt.Fprintf(warn, "narikiri: 警告: %v\nnarikiri: 名義だけを付けて実行する。%s\n", tokenErr, note)
