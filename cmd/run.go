@@ -122,6 +122,11 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 	credentials := forge.CredentialConfig(helper)
 	putGitConfig(env, parentConfigs, slices.Concat(credentials, forge.HTTPSRewrites(plan.Character, urls)))
 	putGitParameters(env, credentials)
+	if tokenErr != nil && forge.Remembered(tokenErr) {
+		// 続けて呼ばれるたびに出るので、全文は、問い合わせた回だけにする。
+		fmt.Fprintf(warn, "narikiri: 警告: %v\n", tokenErr)
+		return env, nil
+	}
 	if tokenErr != nil {
 		// 渡るのは forge.BlockedToken だけで漏れるものが無いので、宛先のずれは検査しない。
 		note := "この宛先への、認証の要る操作（push、gh、fgj など）は失敗する"

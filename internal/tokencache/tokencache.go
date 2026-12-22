@@ -53,9 +53,8 @@ func (k MarkKind) ttl() time.Duration {
 
 // Mark は、トークンを取れなかったことの覚え書き。
 type Mark struct {
-	Kind   MarkKind  `json:"kind"`
-	Reason string    `json:"reason,omitempty"`
-	At     time.Time `json:"at"`
+	Kind MarkKind  `json:"kind"`
+	At   time.Time `json:"at"`
 }
 
 // Cache は、トークンを <root>/<character>/<host>/<key>.json に、
@@ -93,23 +92,39 @@ func (c *Cache) markPath(character, host, key string) (string, error) {
 }
 
 // Get は有効期限に margin 以上の余裕があるトークンを返す。無ければ空文字。
-func (c *Cache) Get(character, host, key string) string {
+// エラーは、トークンがあるかどうか分からないとき（ファイルはあるのに読めないなど）に返す。
+func (c *Cache) Get(character, host, key string) (string, error) {
 	path, err := c.path(character, host, key)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	buf, err := os.ReadFile(path)
+	buf, err := readFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var e entry
 	if err := json.Unmarshal(buf, &e); err != nil {
-		return ""
+		return "", nil
 	}
 	if time.Until(e.ExpiresAt) <= margin {
-		return ""
+		return "", nil
 	}
-	return e.Token
+	return e.Token, nil
+}
+
+// readFile は path を読む。Windows では、別のプロセスが置き換えている間だけ共有違反で読めないので、
+// 少し待って読み直す。
+func readFile(path string) ([]byte, error) {
+	for i := 0; ; i++ {
+		buf, err := os.ReadFile(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) || i == 5 {
+			return buf, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // Put はトークンを保存する。書き込みは一時ファイル + rename で行う
@@ -129,7 +144,7 @@ func (c *Cache) GetMark(character, host, key string) (Mark, bool) {
 	if err != nil {
 		return Mark{}, false
 	}
-	buf, err := os.ReadFile(path)
+	buf, err := readFile(path)
 	if err != nil {
 		return Mark{}, false
 	}
@@ -147,6 +162,10 @@ func (c *Cache) GetMark(character, host, key string) (Mark, bool) {
 func (c *Cache) PutMark(character, host, key string, m Mark) error {
 	path, err := c.markPath(character, host, key)
 	if err != nil {
+		return err
+	}
+	// secretfile.MkdirAll が保護するのは末尾の要素だけなので、トークンを置くディレクトリも名指しする。
+	if err := secretfile.MkdirAll(filepath.Dir(filepath.Dir(path))); err != nil {
 		return err
 	}
 	return write(path, m)

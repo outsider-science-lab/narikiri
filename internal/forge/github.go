@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"time"
 
@@ -45,33 +46,50 @@ type NoAppError struct {
 }
 
 func (e *NoAppError) Error() string {
-	return fmt.Sprintf("%s に App がインストールされていない%s。https://github.com/apps/%s/installations/new で入れる。"+
-		"入れた後は、次の `gh` と HTTPS の `push` からそのまま使える。ほかのコマンドの中では最長 %d 分かかる",
-		e.Owner, checkedAt(e.At), e.Slug, tokencache.NoAppTTL/time.Minute)
+	link := fmt.Sprintf("https://github.com/apps/%s/installations/new", e.Slug)
+	if !e.At.IsZero() {
+		return fmt.Sprintf("%s に App がインストールされていない（%s前に確かめた）。自分の owner なら %s で入れ、`gh` を 1 回直接実行する",
+			e.Owner, ago(e.At), link)
+	}
+	return fmt.Sprintf("%s に App がインストールされていない。自分の owner なら %s で入れ、`gh` を 1 回直接実行する"+
+		"（しなければ、ほかのコマンドの中で使えるまで最長 %d 分）。他人の owner なら、手元の操作には影響が無い",
+		e.Owner, link, tokencache.NoAppTTL/time.Minute)
 }
 
 // UnreachableError は、GitHub から応答が無かったことを表す。
 type UnreachableError struct {
-	Reason string    // 待った長さと、通信のエラー
+	Reason string    // 待った長さと、通信のエラー。覚え書きから返したときは空
+	Local  bool      // localWait しか待っていない
 	At     time.Time // 覚え書きから返したときは、確かめた時刻。いま確かめたならゼロ値
 }
 
 func (e *UnreachableError) Error() string {
-	return fmt.Sprintf("GitHub に届かない%s。%s。ネットワークと HTTPS_PROXY を確かめる。"+
-		"届かないと分かってから %d 分は、`gh` と git の HTTPS の認証を除いて、問い合わせずに実行する",
-		checkedAt(e.At), e.Reason, tokencache.UnreachableTTL/time.Minute)
+	if !e.At.IsZero() {
+		return fmt.Sprintf("GitHub から返事が無い（%s前に確かめた）。ネットワークを確かめる。回線が遅いだけなら、`gh` を 1 回直接実行する",
+			ago(e.At))
+	}
+	msg := fmt.Sprintf("GitHub から返事が無い（%s）。ネットワークと HTTPS_PROXY を確かめる", e.Reason)
+	if e.Local {
+		msg += fmt.Sprintf("。回線が遅いだけなら、`gh` を 1 回直接実行すると %d 秒まで待ち、その後はほかのコマンドの中でも通る。"+
+			"この後 %d 分は問い合わせない", authWait/time.Second, tokencache.UnreachableTTL/time.Minute)
+	}
+	return msg
 }
 
-// checkedAt は、覚え書きを使ったときに、いつ確かめたものかを添える。
-func checkedAt(at time.Time) string {
-	if at.IsZero() {
-		return ""
-	}
+// Remembered は、err が、いま問い合わせた結果ではなく、覚え書きから返したものかを返す。
+func Remembered(err error) bool {
+	var noApp *NoAppError
+	var unreachable *UnreachableError
+	return errors.As(err, &noApp) && !noApp.At.IsZero() || errors.As(err, &unreachable) && !unreachable.At.IsZero()
+}
+
+// ago は、at からの経過を「3 分」のように書く。
+func ago(at time.Time) string {
 	age := time.Since(at)
 	if age < time.Minute {
-		return fmt.Sprintf("（%d 秒前に確かめた）", age/time.Second)
+		return fmt.Sprintf("%d 秒", age/time.Second)
 	}
-	return fmt.Sprintf("（%d 分前に確かめた）", age/time.Minute)
+	return fmt.Sprintf("%d 分", age/time.Minute)
 }
 
 // findInstallation は owner（と分かっていれば repo）からインストールを引く。
@@ -99,11 +117,13 @@ func findInstallation(ctx context.Context, cl *github.Client, slug, owner, repo 
 			return inst.GetID(), nil
 		}
 		// 届かなければ、残りも届かない。続けると、その分だけ待たせる。
-		if res == nil || ctx.Err() != nil {
+		if ctx.Err() != nil || res == nil && isSendError(err) {
 			return 0, &UnreachableError{Reason: err.Error()}
 		}
-		if res.StatusCode != http.StatusNotFound {
-			failed = fmt.Errorf("%w%s", err, statusHint(res.StatusCode))
+		if res == nil {
+			failed = err // 要求を組み立てられず、送っていない
+		} else if !isNotInstalled(err) {
+			failed = fmt.Errorf("%w%s", err, failureHint(res.StatusCode, err))
 		}
 	}
 	// 1 つでも調べられなかったものがあれば、入っていないとは言い切れない。
@@ -113,8 +133,26 @@ func findInstallation(ctx context.Context, cl *github.Client, slug, owner, repo 
 	return 0, &NoAppError{Owner: owner, Slug: slug}
 }
 
-// statusHint は、GitHub の応答のステータスだけでは分からない直し方を返す。
-func statusHint(status int) string {
+// isSendError は、go-github が応答なしで返した err が、要求を送ってからの失敗かを返す。
+// 送る前の、URL を組み立てられない失敗（Op が parse のものなど）は含めない。
+func isSendError(err error) bool {
+	var urlErr *url.Error
+	return errors.As(err, &urlErr) && urlErr.Op != "parse"
+}
+
+// isNotInstalled は、err が、App が入っていないときの GitHub の応答かを返す。
+// 404 は、app_id の App そのものが無いときや、途中のプロキシのエラーページでも返る。
+func isNotInstalled(err error) bool {
+	var res *github.ErrorResponse
+	return errors.As(err, &res) && res.Response.StatusCode == http.StatusNotFound && res.Message == "Not Found"
+}
+
+// failureHint は、GitHub の応答だけでは分からない直し方を返す。
+func failureHint(status int, err error) string {
+	var res *github.ErrorResponse
+	if errors.As(err, &res) && res.Message == "Integration not found" {
+		return "。app_id の App が GitHub に無い。`narikiri setup` に、正しい --app-id と --private-key を渡し直す"
+	}
 	switch status {
 	case http.StatusUnauthorized:
 		return "。app_id と秘密鍵が合っていないか、この PC の時計がずれている。" +
@@ -129,24 +167,26 @@ func statusHint(status int) string {
 // githubToken は、キャッシュにあるトークンか、新しく発行したものを返す。needsToken の意味は Plan.NeedsToken と同じ。
 //
 // App が無いことと、応答が無かったことは、短い間覚えておき、呼ぶたびに問い合わせて待たせないようにする。
-// ほかの失敗は、長く待たないので覚えない。
+// ほかの失敗は、ふつうは長く待たないので覚えない。
 func githubToken(ctx context.Context, p *Plan, cache *tokencache.Cache, needsToken bool) (string, error) {
 	character, host, owner := p.Character.Name, p.Target.Host, p.Target.Owner
 	if owner == "" {
 		return "", fmt.Errorf("%s のどの owner のトークンか分からない（--repo <owner>/<repo> を渡す）", host)
 	}
-	if tok := cache.Get(character, host, owner); tok != "" {
+	tok, cacheErr := cache.Get(character, host, owner)
+	if tok != "" {
 		return tok, nil
 	}
 
 	wait := authWait
 	if !needsToken {
 		wait = localWait
-		if m, ok := cache.GetMark(character, host, owner); ok {
+		// トークンがあるのに読めないだけなら、覚え書きのほうが古い。
+		if m, ok := cache.GetMark(character, host, owner); ok && cacheErr == nil {
 			if m.Kind == tokencache.NoApp {
 				return "", &NoAppError{Owner: owner, Slug: p.Forge.Slug, At: m.At}
 			}
-			return "", &UnreachableError{Reason: m.Reason, At: m.At}
+			return "", &UnreachableError{Local: true, At: m.At}
 		}
 	}
 
@@ -164,7 +204,8 @@ func githubToken(ctx context.Context, p *Plan, cache *tokencache.Cache, needsTok
 		_ = cache.PutMark(character, host, owner, tokencache.Mark{Kind: tokencache.NoApp, At: time.Now()})
 	case errors.As(err, &unreachable):
 		unreachable.Reason = fmt.Sprintf("%.1f 秒待った: %s", time.Since(start).Seconds(), unreachable.Reason)
-		_ = cache.PutMark(character, host, owner, tokencache.Mark{Kind: tokencache.Unreachable, Reason: unreachable.Reason, At: time.Now()})
+		unreachable.Local = !needsToken
+		_ = cache.PutMark(character, host, owner, tokencache.Mark{Kind: tokencache.Unreachable, At: time.Now()})
 	case err == nil && token != "":
 		_ = cache.Put(character, host, owner, token, expiresAt)
 	}
@@ -198,7 +239,7 @@ func issueToken(ctx context.Context, p *Plan) (token string, expiresAt time.Time
 		}
 		hint := ""
 		if isHTTP {
-			hint = statusHint(httpErr.Response.StatusCode)
+			hint = failureHint(httpErr.Response.StatusCode, err)
 		}
 		return "", time.Time{}, fmt.Errorf("installation access token を取れない: %w%s", err, hint)
 	}

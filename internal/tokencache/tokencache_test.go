@@ -18,11 +18,11 @@ func TestKeyStaysInsideHost(t *testing.T) {
 	if err := c.Put("ren", "github.com", "alice", "ghs-ren", expires); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.Get("ren", "github.com", "alice"); got != "ghs-ren" {
+	if got, _ := c.Get("ren", "github.com", "alice"); got != "ghs-ren" {
 		t.Fatalf("前提が崩れている。Get() = %q", got)
 	}
 	for _, key := range []string{"../../ren/github.com/alice", `..\..\ren\github.com\alice`, ""} {
-		if got := c.Get("koto", "github.com", key); got != "" {
+		if got, _ := c.Get("koto", "github.com", key); got != "" {
 			t.Errorf("Get(koto, %q) = %q, want 空", key, got)
 		}
 		if err := c.Put("koto", "github.com", key, "ghs-koto", expires); err == nil {
@@ -32,7 +32,7 @@ func TestKeyStaysInsideHost(t *testing.T) {
 			t.Errorf("PutMark(koto, %q) が書き込んだ", key)
 		}
 	}
-	if got := c.Get("ren", "github.com", "alice"); got != "ghs-ren" {
+	if got, _ := c.Get("ren", "github.com", "alice"); got != "ghs-ren" {
 		t.Errorf("ren のトークンが書き換わった: %q", got)
 	}
 }
@@ -63,11 +63,11 @@ func TestGetMark(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := c.PutMark("koto", "github.com", "owner", Mark{tt.kind, "理由", time.Now().Add(-tt.age)}); err != nil {
+			if err := c.PutMark("koto", "github.com", "owner", Mark{tt.kind, time.Now().Add(-tt.age)}); err != nil {
 				t.Fatal(err)
 			}
 			m, ok := c.GetMark("koto", "github.com", "owner")
-			if ok != tt.want || ok && (m.Kind != tt.kind || m.Reason != "理由") {
+			if ok != tt.want || ok && m.Kind != tt.kind {
 				t.Errorf("GetMark() = %+v, %v, want %v", m, ok, tt.want)
 			}
 		})
@@ -99,7 +99,7 @@ func TestClearRemovesMarks(t *testing.T) {
 		if err := c.PutMark(name, "github.com", "owner", Mark{Kind: NoApp, At: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
-		if got := c.Get(name, "github.com", "owner"); got != "ghs-"+name {
+		if got, _ := c.Get(name, "github.com", "owner"); got != "ghs-"+name {
 			t.Errorf("覚え書きを書いた後の Get(%s) = %q", name, got)
 		}
 	}
@@ -109,8 +109,11 @@ func TestClearRemovesMarks(t *testing.T) {
 	if err := c.Clear("koto"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := c.GetMark("koto", "github.com", "owner"); ok || c.Get("koto", "github.com", "owner") != "" {
-		t.Error("Clear の後に koto のものが残っている")
+	if _, ok := c.GetMark("koto", "github.com", "owner"); ok {
+		t.Error("Clear の後に koto の覚え書きが残っている")
+	}
+	if got, err := c.Get("koto", "github.com", "owner"); got != "" || err != nil {
+		t.Errorf("Clear の後の Get(koto) = %q, %v, want 空", got, err)
 	}
 	if _, ok := c.GetMark("ren", "github.com", "owner"); !ok {
 		t.Error("ren の覚え書きまで消えた")

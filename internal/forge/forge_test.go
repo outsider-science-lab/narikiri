@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -280,14 +281,15 @@ func TestFindInstallationError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				status := tt.user
 				switch {
 				case strings.HasPrefix(r.URL.Path, "/repos/"):
-					w.WriteHeader(tt.repo)
+					status = tt.repo
 				case strings.HasPrefix(r.URL.Path, "/orgs/"):
-					w.WriteHeader(tt.org)
-				default:
-					w.WriteHeader(tt.user)
+					status = tt.org
 				}
+				w.WriteHeader(status)
+				fmt.Fprintf(w, `{"message": %q}`, http.StatusText(status))
 			}))
 			defer srv.Close()
 			base := srv.URL + "/"

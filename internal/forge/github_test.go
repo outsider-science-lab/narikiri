@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -30,11 +31,13 @@ const (
 
 // fakeGitHub は、api.github.com の代わりに答える transport。
 type fakeGitHub struct {
-	repo, org, user, issue int           // インストールの問い合わせ 3 つと、トークンの発行に返すステータス
-	header                 http.Header   // すべての応答に付ける
-	token                  string        // 発行するトークン
-	requests               []string      // 届いた要求のパス
-	wait                   time.Duration // 最後の要求の、期限までの残り。期限が無ければ 0
+	repo, org, user, issue int         // インストールの問い合わせ 3 つと、トークンの発行に返すステータス
+	header                 http.Header // すべての応答に付ける
+	errorBody              string      // 失敗の応答の本文。空なら、GitHub と同じく {"message": "Not Found"} など
+	token                  string      // 発行するトークン
+	requests               []string    // 届いた要求のパス
+	deadlines              []time.Time // 届いた要求の期限。無ければゼロ値
+	answered               time.Time   // 最後の要求に答えた時刻
 }
 
 func (g *fakeGitHub) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -42,9 +45,11 @@ func (g *fakeGitHub) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("テストの外への要求: %s", req.URL)
 	}
 	g.requests = append(g.requests, req.URL.Path)
-	g.wait = 0
-	if deadline, ok := req.Context().Deadline(); ok {
-		g.wait = time.Until(deadline)
+	deadline, _ := req.Context().Deadline()
+	g.deadlines = append(g.deadlines, deadline)
+	// 時計の刻みが粗くても、要求ごとに必ず時刻が進むようにする。
+	for start := time.Now().Round(0); !g.answered.After(start); g.answered = time.Now().Round(0) {
+		time.Sleep(time.Millisecond)
 	}
 
 	status, body := g.user, `{"id": 7}`
@@ -71,6 +76,10 @@ func (g *fakeGitHub) RoundTrip(req *http.Request) (*http.Response, error) {
 		status = http.StatusOK
 		res.Body = io.NopCloser(hangingBody{req.Context()})
 	}
+	if status >= 400 {
+		body = cmp.Or(g.errorBody, fmt.Sprintf(`{"message": %q}`, http.StatusText(status)))
+		res.Body = io.NopCloser(strings.NewReader(body))
+	}
 	res.StatusCode, res.Status = status, fmt.Sprintf("%d %s", status, http.StatusText(status))
 	return res, nil
 }
@@ -78,7 +87,7 @@ func (g *fakeGitHub) RoundTrip(req *http.Request) (*http.Response, error) {
 // take は、前に呼んでから届いた要求の数を返す。
 func (g *fakeGitHub) take() int {
 	n := len(g.requests)
-	g.requests = nil
+	g.requests, g.deadlines = nil, nil
 	return n
 }
 
@@ -126,12 +135,21 @@ func TestEnvRemembersNoApp(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "https://github.com/apps/koto/installations/new") {
 			t.Errorf("%d 回目: Env() error = %v", i+1, err)
 		}
+		checkMark(t, cache, tokencache.NoApp, g)
 		if env["GH_TOKEN"] != BlockedToken || env["GIT_AUTHOR_NAME"] != "koto[bot]" {
 			t.Errorf("%d 回目: Env() = %v", i+1, env)
 		}
 		if got := g.take(); got != want {
 			t.Errorf("%d 回目: 問い合わせ = %d 回, want %d 回", i+1, got, want)
 		}
+	}
+}
+
+// checkMark は、owner の覚え書きが kind で、時刻が、取得を始めたときではなく、失敗し終えたときのものであることを見る。
+func checkMark(t *testing.T, cache *tokencache.Cache, kind tokencache.MarkKind, g *fakeGitHub) {
+	t.Helper()
+	if m, ok := cache.GetMark("koto", "github.com", "owner"); !ok || m.Kind != kind || m.At.Before(g.answered) {
+		t.Errorf("覚え書き = %+v, %v, want %s で %v 以後", m, ok, kind, g.answered)
 	}
 }
 
@@ -160,11 +178,12 @@ func TestEnvRemembersUnreachable(t *testing.T) {
 				defer cancel()
 				env, err := plan("owner").Env(ctx, cache)
 				var unreachable *UnreachableError
-				if !errors.As(err, &unreachable) || !strings.Contains(err.Error(), "秒待った") || !strings.Contains(err.Error(), "HTTPS_PROXY") {
+				if !errors.As(err, &unreachable) || !strings.Contains(err.Error(), "`gh` を 1 回直接実行") {
 					t.Errorf("%d 回目: Env() error = %v, want UnreachableError", i+1, err)
-				} else if remembered := !unreachable.At.IsZero(); remembered != (i == 1) {
-					t.Errorf("%d 回目: 覚え書きから返した = %v: %v", i+1, remembered, err)
+				} else if remembered := i == 1; Remembered(err) != remembered || strings.Contains(err.Error(), "秒待った") == remembered {
+					t.Errorf("%d 回目: 覚え書きから返した = %v: %v", i+1, Remembered(err), err)
 				}
+				checkMark(t, cache, tokencache.Unreachable, &tt.g)
 				if env["GH_TOKEN"] != BlockedToken {
 					t.Errorf("%d 回目: GH_TOKEN = %q", i+1, env["GH_TOKEN"])
 				}
@@ -218,6 +237,14 @@ func TestEnvDoesNotRememberAnsweredFailure(t *testing.T) {
 	t.Run("一部だけの 502", func(t *testing.T) {
 		check(t, &fakeGitHub{repo: 502, org: 404, user: 404}, "調べられない")
 	})
+	// App そのものが無いか、GitHub ではないものが返した 404。owner に App が入っていないとは言えない。
+	t.Run("App そのものが無い 404", func(t *testing.T) {
+		check(t, &fakeGitHub{repo: 404, org: 404, user: 404, errorBody: `{"message": "Integration not found"}`},
+			"調べられない", "app_id の App が GitHub に無い", "narikiri setup")
+	})
+	t.Run("JSON でない 404", func(t *testing.T) {
+		check(t, &fakeGitHub{repo: 404, org: 404, user: 404, errorBody: "<html>blocked</html>"}, "調べられない", "404")
+	})
 	t.Run("発行の 404", func(t *testing.T) {
 		check(t, &fakeGitHub{repo: 200, issue: 404}, "installation access token を取れない")
 	})
@@ -245,6 +272,10 @@ func TestNeedsTokenIgnoresMark(t *testing.T) {
 			_, err := p.Token(ctx, cache)
 			return err
 		},
+		"Credential": func(p *Plan, ctx context.Context, cache *tokencache.Cache) error {
+			_, _, err := p.Credential(ctx, cache)
+			return err
+		},
 		"NeedsToken": func(p *Plan, ctx context.Context, cache *tokencache.Cache) error {
 			p.NeedsToken = true
 			_, err := p.Env(ctx, cache)
@@ -256,8 +287,13 @@ func TestNeedsTokenIgnoresMark(t *testing.T) {
 			t.Run(fmt.Sprint(name, repo), func(t *testing.T) {
 				g := &fakeGitHub{repo: repo, org: 404, user: 404, issue: 201, token: "ghs-new"}
 				cache, plan := useFakeGitHub(t, g)
-				if err := call(plan("owner"), t.Context(), cache); err == nil {
+				err := call(plan("owner"), t.Context(), cache)
+				if err == nil {
 					t.Fatal("前提: 1 回目は失敗する")
+				}
+				// もう長く待ったので、gh の直接の実行を勧めても通らない。
+				if repo == drop && strings.Contains(err.Error(), "`gh`") {
+					t.Errorf("長く待った後のエラー = %v", err)
 				}
 				if g.take(); call(plan("owner"), t.Context(), cache) == nil || g.take() == 0 {
 					t.Error("覚え書きを信じて、問い合わせなかった")
@@ -280,34 +316,51 @@ func TestNeedsTokenIgnoresMark(t *testing.T) {
 	}
 }
 
-// 手元の操作は短く、認証が要る操作は長く待つ。setup の使う AppClient には期限を付けない。
+// 手元の操作は 5 秒、認証が要る操作は 30 秒まで待つ。期限は、4 往復の合計に 1 回だけ付ける。
+// setup の使う AppClient には付けない。
 func TestTokenWait(t *testing.T) {
-	g := &fakeGitHub{repo: 404, org: 404, user: 404}
+	g := &fakeGitHub{repo: 404, org: 404, user: 200, issue: 201, token: "ghs-new"}
 	cache, plan := useFakeGitHub(t, g)
-	check := func(name string, want time.Duration) {
-		t.Helper()
-		if g.take() == 0 {
-			t.Errorf("%s: 問い合わせなかった", name)
+	for _, tt := range []struct {
+		name string
+		want time.Duration
+		call func(*Plan) error
+	}{
+		{"Env", 5 * time.Second, func(p *Plan) error { _, err := p.Env(t.Context(), cache); return err }},
+		{"NeedsToken", 30 * time.Second, func(p *Plan) error {
+			p.NeedsToken = true
+			_, err := p.Env(t.Context(), cache)
+			return err
+		}},
+		{"Token", 30 * time.Second, func(p *Plan) error { _, err := p.Token(t.Context(), cache); return err }},
+		{"Credential", 30 * time.Second, func(p *Plan) error { _, _, err := p.Credential(t.Context(), cache); return err }},
+	} {
+		before := time.Now()
+		if err := tt.call(plan(tt.name)); err != nil {
+			t.Fatal(err)
 		}
-		if g.wait > want || g.wait < want-2*time.Second {
-			t.Errorf("%s: 期限までの残り = %v, want ほぼ %v", name, g.wait, want)
+		after := time.Now()
+		if len(g.deadlines) != 4 {
+			t.Errorf("%s: 要求 = %q, want 4 回", tt.name, g.requests)
 		}
+		for i, d := range g.deadlines {
+			if !d.Equal(g.deadlines[0]) || d.Before(before.Add(tt.want)) || d.After(after.Add(tt.want)) {
+				t.Errorf("%s: %d 往復目の期限 = 始めてから %v, want 全部同じで %v", tt.name, i+1, d.Sub(before), tt.want)
+			}
+		}
+		g.take()
 	}
-	plan("local").Env(t.Context(), cache)
-	check("Env", localWait)
-	p := plan("gh")
-	p.NeedsToken = true
-	p.Env(t.Context(), cache)
-	check("NeedsToken の Env", authWait)
-	plan("token").Token(t.Context(), cache)
-	check("Token", authWait)
 
-	cl, err := AppClient(p.Forge)
+	cl, err := AppClient(plan("owner").Forge)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cl.Apps.Get(t.Context(), "")
-	check("AppClient", 0)
+	if _, _, err := cl.Apps.Get(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.deadlines) != 1 || !g.deadlines[0].IsZero() {
+		t.Errorf("AppClient の要求の期限 = %v, want 無し", g.deadlines)
+	}
 }
 
 // 覚え書きは owner ごとで、ほかの owner には効かない。
@@ -360,5 +413,29 @@ func TestEmptyTokenIsError(t *testing.T) {
 	p.Target.Owner = ""
 	if _, err := p.Token(t.Context(), cache); err == nil || g.take() != 0 {
 		t.Errorf("owner が空の Token() error = %v, want 問い合わせずにエラー", err)
+	}
+}
+
+// 要求を組み立てられない owner は、1 度も通信していないので、「届かない」とは言わず、覚えない。
+func TestEnvDoesNotRememberUnsentRequest(t *testing.T) {
+	g := &fakeGitHub{repo: 404, org: 404, user: 404}
+	cache, plan := useFakeGitHub(t, g)
+	for _, owner := range []string{"a%zz", ".."} {
+		_, err := plan(owner).Env(t.Context(), cache)
+		var unreachable *UnreachableError
+		if err == nil || errors.As(err, &unreachable) {
+			t.Errorf("%q: Env() error = %v, want UnreachableError でないエラー", owner, err)
+		}
+		if m, ok := cache.GetMark("koto", "github.com", owner); ok || g.take() != 0 {
+			t.Errorf("%q: 覚え書き = %+v, 通信せずに終わるはず", owner, m)
+		}
+	}
+
+	// repo だけが読めない形なら、owner からは引ける。
+	g.org, g.issue, g.token = 200, 201, "ghs-new"
+	p := plan("owner")
+	p.Target.Repo = "a%zz"
+	if env, err := p.Env(t.Context(), cache); err != nil || env["GH_TOKEN"] != "ghs-new" {
+		t.Errorf("repo だけが読めないときの Env() = %q, %v", env["GH_TOKEN"], err)
 	}
 }

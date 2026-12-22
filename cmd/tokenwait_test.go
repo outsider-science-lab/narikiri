@@ -103,10 +103,11 @@ func TestRunEnvAsksAgainOnlyForGH(t *testing.T) {
 	old := http.DefaultTransport
 	http.DefaultTransport = roundTripper(func(req *http.Request) (*http.Response, error) {
 		requests++
-		return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}")), Request: req}, nil
+		return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"message": "Not Found"}`)), Request: req}, nil
 	})
 	t.Cleanup(func() { http.DefaultTransport = old })
 
+	// 問い合わせた回だけ、直し方の全文を 2 行で出す。続けて呼んだときは、次の一手だけの 1 行にする。
 	for _, tt := range []struct {
 		argv []string
 		want int
@@ -129,10 +130,17 @@ func TestRunEnvAsksAgainOnlyForGH(t *testing.T) {
 		if env["GH_TOKEN"] != forge.BlockedToken {
 			t.Errorf("%q: GH_TOKEN = %q", tt.argv, env["GH_TOKEN"])
 		}
-		for _, want := range []string{"https://github.com/apps/koto/installations/new", "最長 10 分", "`gh` など、この宛先のトークンを使う操作は失敗する"} {
+		lines, wants := 2, []string{"最長 10 分", "他人の owner なら、手元の操作には影響が無い", "`gh` など、この宛先のトークンを使う操作は失敗する"}
+		if tt.want == 0 {
+			lines, wants = 1, []string{"前に確かめた"}
+		}
+		for _, want := range append(wants, "自分の owner なら https://github.com/apps/koto/installations/new で入れ、`gh` を 1 回直接実行する") {
 			if !strings.Contains(warn.String(), want) {
 				t.Errorf("%q: 警告に %q が無い: %s", tt.argv, want, warn.String())
 			}
+		}
+		if got := strings.Count(warn.String(), "\n"); got != lines {
+			t.Errorf("%q: 警告 = %d 行, want %d 行: %s", tt.argv, got, lines, warn.String())
 		}
 	}
 }
