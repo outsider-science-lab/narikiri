@@ -61,6 +61,40 @@ App を新しい org に入れても設定を触らずにそこで動く。
 
 `--repo <owner>/<repo>` と `--host <host>` で明示もできる（git の作業ツリーの外から叩くとき）。
 
+## 付け忘れを止める
+
+`narikiri run` を付けずに実行した `git` / `gh` / `fgj` は、人間の名義と認証で動く。
+AI エージェントの環境変数に次の値を入れておくと、付け忘れた操作は失敗し、`narikiri run` を付けたときだけ
+キャラクターの名義と認証に置き換わる。Claude Code では `settings.json` の `env` に書く。
+
+```json
+{
+  "GIT_AUTHOR_NAME": "",
+  "GIT_AUTHOR_EMAIL": "narikiri run キャラクター -- git … の形で実行する",
+  "GIT_COMMITTER_NAME": "",
+  "GIT_COMMITTER_EMAIL": "narikiri run キャラクター -- git … の形で実行する",
+  "GH_TOKEN": "narikiri-blocked",
+  "GH_ENTERPRISE_TOKEN": "narikiri-blocked",
+  "FGJ_TOKEN": "narikiri-blocked",
+  "GIT_SSH_COMMAND": "f() { echo \"narikiri: narikiri run キャラクター -- git … の形で実行する\" >&2; exit 1; }; f",
+  "GIT_SSH_VARIANT": "ssh",
+  "GIT_CONFIG_COUNT": "2",
+  "GIT_CONFIG_KEY_0": "credential.helper",
+  "GIT_CONFIG_VALUE_0": "",
+  "GIT_CONFIG_KEY_1": "credential.helper",
+  "GIT_CONFIG_VALUE_1": "!f() { echo \"narikiri: narikiri run キャラクター -- git … の形で実行する\" >&2; echo quit=1; }; f"
+}
+```
+
+- 止まるもの: コミットを作る操作（`commit`・`merge`・`rebase`・`stash` など）、`ssh` の接続、HTTPS の認証、`gh` / `fgj`
+- 動くもの: `status`・`diff`・`log`・`switch` など、名義も認証も使わない操作と、認証の要らない HTTPS の fetch
+
+名前が空だと、git は `user.name` の設定があってもコミットを拒み、エラーにメールアドレスの欄を出す。そこに直し方を書いてある。
+`GIT_SSH_COMMAND` の `f() { echo "narikiri: ` という書き出しは変えない。`narikiri run` は、これを見て塞ぎを外す。
+
+git 用の環境変数を消すスクリプト（`unset $(git rev-parse --local-env-vars)` など）の中では、HTTPS の認証の塞ぎだけが
+外れ、手元の設定が使われる。
+
 ## 設定
 
 `${XDG_CONFIG_HOME:-~/.config}/narikiri/config.yaml`（`--config` で変えられる。Windows でも `%AppData%` ではなくこちらを見る）:

@@ -260,7 +260,9 @@ func TestCredentialAnswersOnlyGet(t *testing.T) {
 // 空白や引用符の入ったパスでも、sh を通したあとに元の文字列へ戻る。
 func TestShellQuote(t *testing.T) {
 	for _, s := range []string{"C:/Program Files/narikiri.exe", "/home/o'brien/$HOME `x`/narikiri"} {
-		out, err := exec.Command("git", "-c", "alias.x=!printf %s "+shellQuote(s), "x").Output()
+		c := exec.Command("git", "-c", "alias.x=!printf %s "+shellQuote(s), "x")
+		c.Dir = t.TempDir() // このリポジトリの状態に左右されないようにする
+		out, err := c.Output()
 		if err != nil {
 			t.Fatal(err)
 		}
