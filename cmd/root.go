@@ -107,7 +107,11 @@ func resolvePlan(name string, argv []string) (*forge.Plan, error) {
 	}
 	plan := forge.Resolve(c, t)
 	if err != nil {
-		return plan, fmt.Errorf("宛先を決められない（gh / fgj の宛先は、-R などでコマンドに書くか、--host と --repo で渡す）: %w", err)
+		how := "--host と --repo で渡す"
+		if argv != nil {
+			how = "gh / fgj の宛先は、-R などでコマンドに書くか、`narikiri run` に --host と --repo を付ける"
+		}
+		return plan, fmt.Errorf("宛先を決められない（%s）: %w", how, err)
 	}
 	return plan, nil
 }

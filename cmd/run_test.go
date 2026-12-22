@@ -489,6 +489,10 @@ func TestResolveOutsideRepository(t *testing.T) {
 	if !strings.Contains(out.String(), "gh / fgj の認証は塞ぐ") || !strings.Contains(out.String(), "not a git repository") {
 		t.Errorf("塞ぐことと、その理由を出していない: %s", out.String())
 	}
+	// 実行するコマンドを取らないので、-R は案内しない。
+	if !strings.Contains(out.String(), "（--host と --repo で渡す）") || strings.Contains(out.String(), "-R") {
+		t.Errorf("resolve で使える直し方になっていない: %s", out.String())
+	}
 }
 
 // origin が無く、ほかの remote だけがあっても、手元の操作は止めない。gh / fgj の認証は塞ぎ、直し方を出す。
@@ -502,7 +506,7 @@ func TestRunWithOtherRemoteOnly(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("commit の終了コード = %d\n%s", code, stderr)
 	}
-	for _, want := range []string{"ほかの remote（upstream）がある", "-R", "--host", "--repo"} {
+	for _, want := range []string{"ほかの remote（upstream）がある", "-R などでコマンドに書く", "`narikiri run` に --host と --repo を付ける"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("警告に %q が無い: %s", want, stderr)
 		}

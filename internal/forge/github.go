@@ -43,7 +43,7 @@ const (
 type NoOwnerError struct{ Host string }
 
 func (e *NoOwnerError) Error() string {
-	return fmt.Sprintf("owner が分からないので、%s のトークンを選べない（--repo <owner>/<repo> も渡す）", e.Host)
+	return fmt.Sprintf("owner が分からないので、%s のトークンを選べない（`narikiri` に --repo <owner>/<repo> も渡す）", e.Host)
 }
 
 // NoAppError は、owner に App がインストールされていないことを表す。

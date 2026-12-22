@@ -112,13 +112,18 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 	plan.NeedsToken = commandName(argv) == "gh"
 	env, tokenErr := plan.Env(ctx(), cache)
 	var noApp *forge.NoAppError
+	var blocked string // コマンドに書いた owner に App が無く、origin にも戻せないときの警告
 	if errors.As(tokenErr, &noApp) && !hasTargetFlags() {
 		if origin, originEnv := envFromOrigin(plan, argv, cache); origin != nil {
 			fmt.Fprintf(warn, "narikiri: %s に App が無いので、origin（%s）のトークンで実行する。公開の情報は読める。書き込みには、%s に App が要る\n",
 				noApp.Owner, origin.Target.Owner, noApp.Owner)
 			plan, env, tokenErr = origin, originEnv, nil
 		} else if targetFromArgv(argv).IsForge() {
-			tokenErr = fmt.Errorf("%w。公開の情報を読むだけなら、--host %s --repo <App のある owner>/<repo> を渡す", tokenErr, plan.Target.Host)
+			// noApp の文の gh --version は、コマンドに書いた宛先のトークンを取らないので、ここでは案内しない。
+			blocked = fmt.Sprintf("%s に App が無いので、`gh` の認証は塞ぐ。"+
+				"公開の情報を読むだけなら、`narikiri run` に --host %s --repo <App のある owner>/<repo> を付ける。"+
+				"自分の owner なら、https://github.com/apps/%s/installations/new で入れて、同じコマンドをやり直す",
+				noApp.Owner, plan.Target.Host, noApp.Slug)
 		}
 	}
 	// ssh の関門も git の設定も、トークンを用意できなくても要る。下の分岐より後に置くと、そのときだけ人間の認証で通ってしまう。
@@ -128,6 +133,10 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 	credentials := forge.CredentialConfig(helper)
 	putGitConfig(env, parentConfigs, slices.Concat(credentials, forge.HTTPSRewrites(plan.Character, urls)))
 	putGitParameters(env, credentials)
+	if blocked != "" {
+		fmt.Fprintf(warn, "narikiri: 警告: %s\n", blocked)
+		return env, nil
+	}
 	if tokenErr != nil && forge.Remembered(tokenErr) {
 		// 続けて呼ばれるたびに出るので、全文は、問い合わせた回だけにする。
 		fmt.Fprintf(warn, "narikiri: 警告: 名義だけを付けて実行し、`gh` の認証は塞ぐ。%v\n", tokenErr)
@@ -232,11 +241,16 @@ func parseGHRepo(host, repo string) remote.Target {
 	}
 	if strings.Contains(repo, "://") || strings.Contains(repo, "@") {
 		t := remote.Parse(repo)
-		host, repo = t.Host, t.Owner+"/"+t.Repo
+		host, repo = trimWWW(t.Host), t.Owner+"/"+t.Repo
 	} else if h := repoHost(repo); h != "" {
-		host, repo = h, strings.TrimPrefix(repo, h+"/")
+		host, repo = trimWWW(h), strings.TrimPrefix(repo, h+"/")
 	}
 	return remote.FromCredential(normalizeHost(host), repo)
+}
+
+// trimWWW は、gh と同じく、リポジトリに書いたホストの先頭の www. を落とす。
+func trimWWW(host string) string {
+	return strings.TrimPrefix(normalizeHost(host), "www.")
 }
 
 // fgjHost は、fgj の引数に書いたホストを返す。無ければ空。推測はしない。

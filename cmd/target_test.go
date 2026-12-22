@@ -87,6 +87,8 @@ func TestTargetFromArgv(t *testing.T) {
 		{"gh pr list -R GitHub.com/owner/repo", github},
 		{"gh pr list -R https://github.com/owner/repo.git", github},
 		{"gh pr list -R git@github.com:owner/repo", github},
+		{"gh pr list -R www.github.com/owner/repo", github},
+		{"gh repo clone https://www.github.com/owner/repo", github},
 		{"gh pr list -R git.example.com/owner/repo", other},
 		{"gh api repos/owner/repo", github},
 		{"gh api /repos/owner/repo/pulls?state=all", github},
@@ -242,7 +244,7 @@ func TestRunEnvKeepsTokenFromOtherServer(t *testing.T) {
 // コマンドに書いた owner に App が無ければ、公開の情報を読めるよう、同じホストの origin のトークンで実行して知らせる。
 func TestRunEnvFallsBackToOrigin(t *testing.T) {
 	const github = "https://github.com/o1/repo.git"
-	const readHint = "--host github.com --repo <App のある owner>/<repo>"
+	const readHint = "公開の情報を読むだけなら、`narikiri run` に --host github.com --repo <App のある owner>/<repo> を付ける"
 	tests := []struct {
 		name       string
 		origin     string
@@ -264,7 +266,9 @@ func TestRunEnvFallsBackToOrigin(t *testing.T) {
 		{"origin も同じ owner なら戻さない", "https://github.com/CLI/other.git", "", "", "gh api repos/cli/cli", noApp,
 			forge.BlockedToken, readHint, "origin（CLI）"},
 		{"origin の owner にも App が無い", "https://github.com/o9/repo.git", "", "", "gh api repos/cli/cli", noApp,
-			forge.BlockedToken, "cli に App がインストールされていない", "origin（o9）"},
+			forge.BlockedToken, "cli に App が無いので、`gh` の認証は塞ぐ", "origin（o9）"},
+		{"戻せないときは、効かない案内をしない", "https://code.ledyba.org/o1/repo.git", "", "", "gh api repos/cli/cli", noApp,
+			forge.BlockedToken, "https://github.com/apps/koto/installations/new で入れて、同じコマンドをやり直す", "gh --version"},
 		{"origin だけで決めたとき", "https://github.com/o9/repo.git", "", "", "gh pr list", noApp,
 			forge.BlockedToken, "o9 に App がインストールされていない", readHint},
 	}
@@ -367,7 +371,7 @@ func TestGitHubNeedsOwner(t *testing.T) {
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
 	t.Chdir(dir)
 	setTargetFlags(t, "github.com", "")
-	const want = "owner が分からないので、github.com のトークンを選べない（--repo <owner>/<repo> も渡す）"
+	const want = "owner が分からないので、github.com のトークンを選べない（`narikiri` に --repo <owner>/<repo> も渡す）"
 
 	var warn bytes.Buffer
 	env, err := runEnv("koto", []string{"gh", "api", "user"}, &warn)
