@@ -105,3 +105,32 @@ func TestFromGitOutsideRepository(t *testing.T) {
 		t.Errorf("git リポジトリの外では終了コード 128 のエラーにするべき: %v", err)
 	}
 }
+
+func TestFromCredential(t *testing.T) {
+	want := Target{Host: "code.ledyba.org", Owner: "owner", Repo: "repo"}
+	tests := []struct {
+		host, path string
+		want       Target
+	}{
+		{"code.ledyba.org", "owner/repo.git", want},
+		{"code.ledyba.org", "owner/repo", want},
+		{"code.ledyba.org:8443", "owner/repo.git", want},
+		{"code.ledyba.org", "owner/repo.git/info/lfs", want},
+		{"code.ledyba.org", "owner/repo.git/", want},
+		{"code.ledyba.org", "my-org/repo.name.git", Target{Host: "code.ledyba.org", Owner: "my-org", Repo: "repo.name"}},
+
+		// owner/repo の形でないものは、Parse と同じくフォージのリポジトリと見なさない
+		{"code.ledyba.org", "sub/owner/repo.git", Target{}},
+		{"code.ledyba.org", "owner", Target{}},
+		// URL は .gitmodules などからも来る。git は %5C などを戻してから渡してくる
+		{"github.com", `..\..\other\github.com\alice/repo`, Target{}},
+		{"github.com", "alice?x/repo", Target{}},
+		{"code.ledyba.org:x@evil.example", "owner/repo.git", Target{}},
+		{"code.ledyba.org", "", Target{}},
+	}
+	for _, tt := range tests {
+		if got := FromCredential(tt.host, tt.path); got != tt.want {
+			t.Errorf("FromCredential(%q, %q) = %+v, want %+v", tt.host, tt.path, got, tt.want)
+		}
+	}
+}

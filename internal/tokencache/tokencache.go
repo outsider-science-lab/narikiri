@@ -7,8 +7,10 @@ package tokencache
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/outsider-science-lab/narikiri/internal/secretfile"
@@ -38,13 +40,22 @@ func New() (*Cache, error) {
 	return &Cache{root: filepath.Join(base, "narikiri")}, nil
 }
 
-func (c *Cache) path(character, host, key string) string {
-	return filepath.Join(c.root, character, host, key+".json")
+// path はトークンの置き場を返す。key（owner）は URL から来るので、区切り文字を許すと
+// ほかのキャラクターやホストのトークンを指せてしまう。
+func (c *Cache) path(character, host, key string) (string, error) {
+	if key == "" || strings.ContainsAny(key, `/\:`) {
+		return "", fmt.Errorf("トークンのキャッシュのキーに使えない: %q", key)
+	}
+	return filepath.Join(c.root, character, host, key+".json"), nil
 }
 
 // Get は有効期限に margin 以上の余裕があるトークンを返す。無ければ空文字。
 func (c *Cache) Get(character, host, key string) string {
-	buf, err := os.ReadFile(c.path(character, host, key))
+	path, err := c.path(character, host, key)
+	if err != nil {
+		return ""
+	}
+	buf, err := os.ReadFile(path)
 	if err != nil {
 		return ""
 	}
@@ -61,7 +72,10 @@ func (c *Cache) Get(character, host, key string) string {
 // Put はトークンを保存する。書き込みは一時ファイル + rename で行う
 // （並行セッションが同じキャッシュを読むので、中途半端な内容を見せない）。
 func (c *Cache) Put(character, host, key, token string, expiresAt time.Time) error {
-	path := c.path(character, host, key)
+	path, err := c.path(character, host, key)
+	if err != nil {
+		return err
+	}
 	if err := secretfile.MkdirAll(filepath.Dir(path)); err != nil {
 		return err
 	}
