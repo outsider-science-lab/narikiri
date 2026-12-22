@@ -26,6 +26,19 @@ narikiri run sakurai-koto -- fgj pr create
 
 トークンを用意できないだけなら 125 にはならない。警告を出してコマンドを実行し、その終了コードを返す。
 
+### Windows での動き
+
+Linux と macOS では、narikiri のプロセスがそのままコマンドに置き換わる。Windows では置き換えられないので、
+narikiri がコマンドの親として残り、次のように動く。仕組みは [docs/design/windows-exec.md](docs/design/windows-exec.md) にある。
+
+- **引数**は、Git Bash の `bash` などにも、`*.md` や `{a,b}` を展開させずにそのまま届く。
+  `cmd.exe`・`wsl.exe`・`.cmd`・`.bat` と、WSL の入口の `bash.exe`（`System32` や `WindowsApps` にあるもの）は例外で、
+  コマンドラインを独自の規則で読むので、手を加えずに渡す
+- **強制終了**: narikiri だけを強制終了しても、中のコマンドとその子が終わる
+- **常駐プロセス**: コマンドが自分で終わったときは、コマンドが残したプロセス（git の fsmonitor など）は動き続ける
+- **Ctrl+C**: narikiri はコマンドの終了を待ち、その終了コードを返す
+- ジョブオブジェクトから抜ける指定（`CREATE_BREAKAWAY_FROM_JOB`）でプロセスを起動するコマンドは、失敗することがある
+
 ## インストール
 
 [GitHub のリリース](https://github.com/outsider-science-lab/narikiri/releases/latest)に、
