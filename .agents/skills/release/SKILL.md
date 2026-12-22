@@ -59,6 +59,7 @@ scripts/release.sh --dry-run "$V"
 `main` とタグは公開され、リリースも作られる。**タグの本文をユーザーに見せ、確認を取ってから** push する。
 
 ```bash
+V=vX.Y.Z
 GH=https://github.com/outsider-science-lab/narikiri.git
 gh_push() {
   narikiri run sakurai-koto --host github.com --repo outsider-science-lab/narikiri -- git push "$GH" "$@"
@@ -74,14 +75,17 @@ gh_push "refs/tags/$V"
 ## 3. 結果を確かめる
 
 ```bash
-gh_ro() {
-  narikiri run sakurai-koto --host github.com --repo outsider-science-lab/narikiri -- gh "$@"
+V=vX.Y.Z
+R=outsider-science-lab/narikiri
+gh_run() {
+  narikiri run sakurai-koto --host github.com --repo "$R" -- gh "$@"
 }
-gh_ro run list -R outsider-science-lab/narikiri --workflow release.yml --limit 3
-gh_ro run watch -R outsider-science-lab/narikiri <run の ID> --exit-status
-gh_ro release view "$V" -R outsider-science-lab/narikiri
+gh_run run list -R "$R" --workflow release.yml --limit 3
+gh_run run watch -R "$R" <run の ID> --exit-status
+gh_run release view "$V" -R "$R"
 ```
 
 - リリースは下書きで作られ、アップロードした全資産を取り直して照合できてから公開される。
-  途中で失敗すると下書きは消えるので、一時的な失敗なら `gh run rerun <run の ID> --failed` でやり直せる。
-- コードを直す必要があるときは、公開済みのタグを動かさず、次のバージョンで出す。
+- 一時的な失敗は、GitHub の Actions の画面で「Re-run failed jobs」を選んでやり直す。途中で残った下書きは、
+  やり直しのときに消える。公開済みのタグでやり直すと、何も変えずに止まる。
+- コードを直す必要があるときは、GitHub に push したタグを動かさず、次のバージョンで出す。

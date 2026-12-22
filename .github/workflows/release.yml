@@ -9,8 +9,12 @@ on:
 permissions:
   contents: read
 
+concurrency: release-${{ github.ref }}
+
 jobs:
   test:
+    # Forgejo も .github/workflows を読むので、GitHub の上でだけ動かす。
+    if: github.server_url == 'https://github.com'
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]

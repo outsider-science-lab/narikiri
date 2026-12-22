@@ -72,6 +72,31 @@ echo "出力先: $WORK"
   sed -e "s/@VERSION@/${V}/g" -e "s/@GO_VERSION@/$(go env GOVERSION)/g" scripts/release-footer.md
 } > "$NOTES_FILE"
 
+# --- 既存のリリースの確認 ---
+
+# releases は、同じタグのリリースのうち draft が $1（true / false）のものの ID を出す。
+releases() {
+  gh api "repos/${REPO}/releases" --paginate \
+    --jq ".[] | select(.tag_name == \"${V}\" and .draft == $1) | .id"
+}
+
+# タグ名ではなく ID で、下書きだけを消す。公開済みのリリースには当たらない。
+delete_drafts() {
+  local id ids
+  ids="$(releases true)"
+  for id in $ids; do
+    gh api -X DELETE "repos/${REPO}/releases/${id}"
+  done
+}
+
+if [[ -z "$DRY_RUN" ]]; then
+  PUBLISHED="$(releases false)"
+  if [[ -n "$PUBLISHED" ]]; then
+    echo "${V} のリリースは公開済みです。" >&2
+    exit 1
+  fi
+fi
+
 # --- ビルド ---
 
 build() {
@@ -112,12 +137,13 @@ if [[ "$V" == *-* ]]; then
   PRERELEASE=(--prerelease)
 fi
 
+# 前回の実行が残した下書きを消し、失敗したときは今回の下書きも消す。
+delete_drafts
+trap delete_drafts ERR
+
 gh release create "$V" "$OUT"/* \
   --repo "$REPO" --verify-tag --draft "${PRERELEASE[@]}" \
   --title "$V" --notes-file "$NOTES_FILE"
-
-# 失敗したら下書きを消し、同じタグでやり直せるようにする。
-trap 'gh release delete "$V" --repo "$REPO" --yes' ERR
 
 # 全資産を取り直し、手元のビルド結果と過不足なく一致することを確かめる。
 gh release download "$V" --repo "$REPO" --dir "$WORK/downloaded"

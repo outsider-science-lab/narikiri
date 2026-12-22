@@ -7,8 +7,8 @@ B=https://github.com/outsider-science-lab/narikiri/releases/download/$V
 
 curl -f -sSL -o "$F" "$B/$F"
 curl -f -sSL -o SHA256SUMS "$B/SHA256SUMS"
-sha256sum --ignore-missing -c SHA256SUMS
-install -m 755 "$F" ~/.local/bin/narikiri
+sha256sum --ignore-missing -c SHA256SUMS &&
+  install -m 755 "$F" ~/.local/bin/narikiri
 ```
 
 ## インストール（Windows / PowerShell）
