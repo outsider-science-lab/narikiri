@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/outsider-science-lab/narikiri/internal/config"
 	"github.com/outsider-science-lab/narikiri/internal/remote"
@@ -128,6 +130,34 @@ func CredentialConfig(helper string) []GitConfig {
 		// GitHub のトークンは owner ごとに違うので、ホストだけでは選べない。
 		{"credential.useHttpPath", "true"},
 	}
+}
+
+// HTTPSRewrites は、c に設定のある全ホストへの ssh の URL を、git に HTTPS で読ませる設定を返す。
+// HTTPS なら CredentialConfig の helper が bot のトークンを渡せる。ssh のままだと、人間の鍵で通る。
+//
+// insteadOf は前方一致なので、書き方ごとに要る。ふつうの書き方のほかに、urls にある ssh の URL の、
+// ポートやユーザー名の付いた書き出しも足す。
+//
+// 起動時にトークンを取れたかどうかは見ない。取れていなくても、つなぐときに helper が取り直す。
+func HTTPSRewrites(c *config.Character, urls []string) []GitConfig {
+	var rewrites []GitConfig
+	for _, host := range slices.Sorted(maps.Keys(c.Forges)) {
+		prefixes := []string{
+			"ssh://git@" + host + "/", "ssh://git@" + host + ":22/", "ssh://" + host + "/", "ssh://" + host + ":22/",
+			// ":" だけだと、"git@host:/owner/repo" が "https://host//owner/repo" になる。
+			"git@" + host + ":", "git@" + host + ":/", host + ":", host + ":/",
+		}
+		for _, url := range urls {
+			h, prefix, ok := remote.SSHPrefix(url)
+			if ok && remote.SameHost(h, host) && !slices.Contains(prefixes, prefix) {
+				prefixes = append(prefixes, prefix)
+			}
+		}
+		for _, prefix := range prefixes {
+			rewrites = append(rewrites, GitConfig{"url.https://" + host + "/.insteadOf", prefix})
+		}
+	}
+	return rewrites
 }
 
 // Env はコマンドに注入する環境変数のうち、名義と gh / fgj の認証を組み立てる。必要ならトークンを発行する。

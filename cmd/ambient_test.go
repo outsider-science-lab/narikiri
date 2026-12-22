@@ -72,19 +72,7 @@ func TestAmbientBlock(t *testing.T) {
 	t.Chdir(initRepo(t, "https://code.ledyba.org/owner/repo.git"))
 
 	srv := newAuthServer(t)
-	setHumanCredentials(t, srv.URL)
-	gitconfig := os.Getenv("GIT_CONFIG_GLOBAL")
-	f, err := os.OpenFile(gitconfig, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString("[user]\n\tname = human\n\temail = human@example.com\n" +
-		"[core]\n\tsshCommand = echo human-ssh >&2; false #\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
+	setHumanGit(t, srv)
 
 	git := func(environ []string, args ...string) (string, error) {
 		t.Helper()

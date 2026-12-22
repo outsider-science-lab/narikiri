@@ -102,12 +102,21 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 		return nil, err
 	}
 
+	urls := slices.Clone(argv) // git に直接渡した URL もある
+	for _, r := range remote.Remotes(gitGlobalOptions(argv)...) {
+		urls = append(urls, r.URL)
+	}
+
 	env, tokenErr := plan.Env(ctx(), cache)
-	putGitConfig(env, parentConfigs, forge.CredentialConfig(helper))
+	// トークンを用意できなくても要る。下の分岐より後に置くと、そのときだけ人間の認証で通ってしまう。
+	putGitConfig(env, parentConfigs, append(forge.CredentialConfig(helper), forge.HTTPSRewrites(plan.Character, urls)...))
 	if tokenErr != nil {
 		// 渡るのは forge.BlockedToken だけで漏れるものが無いので、宛先のずれは検査しない。
-		fmt.Fprintf(warn, "narikiri: 警告: %v\n"+
-			"narikiri: 名義だけを付けて実行する。この宛先への、認証の要る操作（push、gh、fgj など）は失敗する\n", tokenErr)
+		note := "この宛先への、認証の要る操作（push、gh、fgj など）は失敗する"
+		if plan.Forge != nil {
+			note = "gh・fgj の認証は塞ぐ。git の認証は、接続するときに取り直す"
+		}
+		fmt.Fprintf(warn, "narikiri: 警告: %v\nnarikiri: 名義だけを付けて実行する。%s\n", tokenErr, note)
 		return env, nil
 	}
 	if err := checkHostMismatch(plan.Target.Host, argv); err != nil {
@@ -186,6 +195,16 @@ func commandName(argv []string) string {
 //
 // 見るのはサブコマンドより前だけ。`git commit -C <commit>` や `git diff -C` の -C は別の意味になる。
 func gitLocation(argv []string) []string {
+	return gitOptions(argv, false)
+}
+
+// gitGlobalOptions は、gitLocation に、設定を渡すオプション（-c と --config-env）を加えて取り出す。
+// argv の git と同じ設定で、別の git のコマンドを動かすときに使う。
+func gitGlobalOptions(argv []string) []string {
+	return gitOptions(argv, true)
+}
+
+func gitOptions(argv []string, withConfig bool) []string {
 	if commandName(argv) != "git" {
 		return nil
 	}
@@ -200,6 +219,11 @@ func gitLocation(argv []string) []string {
 			i++
 			opts = append(opts, a, argv[i])
 		case a == "--bare" || strings.HasPrefix(a, "--git-dir=") || strings.HasPrefix(a, "--work-tree="):
+			opts = append(opts, a)
+		case withConfig && i+1 < len(argv) && (a == "-c" || a == "--config-env"):
+			i++
+			opts = append(opts, a, argv[i])
+		case withConfig && strings.HasPrefix(a, "--config-env="):
 			opts = append(opts, a)
 		case a == "-c" || a == "--namespace" || a == "--config-env" || a == "--attr-source" || a == "--super-prefix":
 			i++ // 値を取るが、リポジトリの場所には関わらない

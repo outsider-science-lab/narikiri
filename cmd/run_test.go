@@ -118,6 +118,20 @@ func TestGitLocation(t *testing.T) {
 	}
 }
 
+// 設定を渡すオプションも、並びを保って取り出す。
+func TestGitGlobalOptions(t *testing.T) {
+	for argv, want := range map[string]string{
+		"git -c a.b=x -C a --config-env c.d=E --config-env=e.f=F --git-dir=g fetch -c x": "-c a.b=x -C a --config-env c.d=E --config-env=e.f=F --git-dir=g",
+		"git --namespace -c -c a.b=x fetch":                                              "-c a.b=x",
+		"git -c":                                                                         "",
+		"make -c a.b=x":                                                                  "",
+	} {
+		if got := strings.Join(gitGlobalOptions(strings.Fields(argv)), " "); got != want {
+			t.Errorf("gitGlobalOptions(%q) = %q, want %q", argv, got, want)
+		}
+	}
+}
+
 // writeRunConfig は、code.ledyba.org だけを設定したキャラクター koto を用意する。
 func writeRunConfig(t *testing.T) {
 	t.Helper()

@@ -148,6 +148,28 @@ func TestCredentialConfig(t *testing.T) {
 	}
 }
 
+// ホスト順に並び、urls からは、設定のあるホストの、まだ無い書き出しだけを足す。
+func TestHTTPSRewrites(t *testing.T) {
+	c := newTestCharacter(t)
+	got := HTTPSRewrites(c, []string{
+		"push", "ssh://git@Code.Ledyba.Org:2222/o/r", "ssh://git@Code.Ledyba.Org:2222/o/other", "git@github.com:o/r", "ssh://git@example.invalid:2222/o/r",
+	})
+	var want []GitConfig
+	for _, host := range []string{"code.ledyba.org", "github.com"} {
+		for _, prefix := range []string{
+			"ssh://git@HOST/", "ssh://git@HOST:22/", "ssh://HOST/", "ssh://HOST:22/", "git@HOST:", "git@HOST:/", "HOST:", "HOST:/",
+		} {
+			want = append(want, GitConfig{"url.https://" + host + "/.insteadOf", strings.Replace(prefix, "HOST", host, 1)})
+		}
+		if host == "code.ledyba.org" {
+			want = append(want, GitConfig{"url.https://code.ledyba.org/.insteadOf", "ssh://git@Code.Ledyba.Org:2222/"})
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("HTTPSRewrites() = %q, want %q", got, want)
+	}
+}
+
 // 使えるトークンが無い枠も空けておかない。空いていると gh / fgj は設定ファイルにある
 // 人間のトークンを使い、bot のつもりの操作が人間の名義で残る。
 func TestEnvNeverLeavesTokenSlotEmpty(t *testing.T) {
