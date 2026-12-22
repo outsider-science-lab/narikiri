@@ -85,6 +85,46 @@ func TestSSHGateAllowsOnlyNonForgeOrigin(t *testing.T) {
 	}
 }
 
+// 手元の ssh がポートを受け付けない種類でも、止めるときは、git ではなく関門が理由を出す。
+func TestSSHGateReasonWithSimpleVariant(t *testing.T) {
+	writeRunConfig(t)
+	repo := initRepo(t, "https://code.ledyba.org/owner/repo.git")
+	_, stderr := narikiri(t, repo, []string{"GIT_SSH_COMMAND=" + fakeSSH("human-ssh"), "GIT_SSH_VARIANT=simple"},
+		"run", "koto", "--", "git", "ls-remote", "ssh://backup.example:2222/srv/git/repo.git")
+	if strings.Contains(stderr, "human-ssh") || !strings.Contains(stderr, "ssh の接続を止めた") {
+		t.Errorf("関門が理由を出して止まっていない\n%s", stderr)
+	}
+}
+
+// owner/repo と読める形の origin は止まる。案内のとおりに <ホスト>:/<絶対パス> で書き直せば、手元の ssh で通る。
+func TestSSHGateTwoLevelOrigin(t *testing.T) {
+	writeRunConfig(t)
+	for origin, want := range map[string]string{ // want は手元の ssh に渡る引数。空なら止まる
+		"ssh://backup.example/srv/x":        "",
+		"ssh://git@backup.example:2222/a/b": "",
+		"backup.example:~/x.git":            "",
+		"backup.example:srv/x":              "",
+
+		"backup.example:/srv/x":            "backup.example git-upload-pack '/srv/x'",
+		"backup.example:/home/alice/x.git": "backup.example git-upload-pack '/home/alice/x.git'",
+		"git@backup.example:/x":            "git@backup.example git-upload-pack '/x'",
+		"[backup.example:2222]:/srv/x":     "-p 2222 backup.example git-upload-pack '/srv/x'",
+		"[git@backup.example:2222]:/srv/x": "-p 2222 git@backup.example git-upload-pack '/srv/x'",
+	} {
+		t.Run(origin, func(t *testing.T) {
+			_, stderr := narikiri(t, initRepo(t, origin), []string{"GIT_SSH_COMMAND=" + fakeSSH("human-ssh")},
+				"run", "koto", "--", "git", "ls-remote", "origin")
+			if want == "" {
+				if strings.Contains(stderr, "human-ssh") || !strings.Contains(stderr, "<ホスト>:/<絶対パス>") {
+					t.Errorf("書き直し方を出して止まっていない\n%s", stderr)
+				}
+			} else if !strings.Contains(stderr, "human-ssh -o SendEnv=GIT_PROTOCOL "+want) {
+				t.Errorf("%q で手元の ssh が呼ばれていない\n%s", want, stderr)
+			}
+		})
+	}
+}
+
 // 設定のあるホストへは、git が ssh でつなごうとしても、人間の鍵で通さない。
 func TestSSHGateStopsConfiguredHost(t *testing.T) {
 	writeRunConfig(t)
@@ -207,7 +247,7 @@ func TestSSHGateSuggestionWorks(t *testing.T) {
 			}
 
 			stderr := update()
-			m := regexp.MustCompile(`git -c '([^']+)'`).FindStringSubmatch(stderr)
+			m := regexp.MustCompile(`narikiri run koto -- git -c '([^']+)'`).FindStringSubmatch(stderr)
 			if m == nil {
 				t.Fatalf("直し方を出していない\n%s", stderr)
 			}

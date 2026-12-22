@@ -99,7 +99,7 @@ git の認証だけは、上の判定によらず、git が実際に接続した
 - `git` を通さずに呼んだ `ssh`・`scp` と、libgit2 を使うツールの SSH 鍵
 - スクリプトの中で `GIT_SSH_COMMAND` を入れ直した後の SSH 鍵
 - スクリプトの中で `GIT_CONFIG_COUNT` を消した後の、HTTPS の資格情報（`unset $(git rev-parse --local-env-vars)` も含む）。`ssh` は止まる
-- `git -c credential.helper= -c credential.helper=<ヘルパー>` のように、コマンドの中で消して入れ直したヘルパー
+- `narikiri run` に渡した git や、スクリプトの中の git に `-c credential.helper=` を付けて、narikiri のヘルパーを消したときの、HTTPS の資格情報
 
 GitHub App のインストール ID は設定に持たない。`owner` から実行時に引くので、
 App を新しい org に入れても設定を触らずにそこで動く。
@@ -107,7 +107,8 @@ App を新しい org に入れても設定を触らずにそこで動く。
 `--repo <owner>/<repo>` と `--host <host>` で明示もできる（git の作業ツリーの外から `gh` / `fgj` を使うときなど）。
 
 親の環境が `GIT_CONFIG_COUNT` などで渡した git の設定は残り、narikiri の分はその後ろに付く。親の credential helper は使わない。
-親の `GIT_CONFIG_*` が壊れている（数でない、`GIT_CONFIG_KEY_<n>` が足りない、など）と、git がどこでも動かないので、実行前に 125 で止まる。
+親の `GIT_CONFIG_*` が壊れている（数でない、`GIT_CONFIG_KEY_<n>` が足りない、設定の名前になっていない、など）と、git がどこでも動かないので、実行前に 125 で止まる。
+親の `git -c`（`GIT_CONFIG_PARAMETERS` で届く。フックや `rebase --exec` の中など）も同じに扱う。
 
 ### `ssh` の URL
 
@@ -123,11 +124,16 @@ App を新しい org に入れても設定を触らずにそこで動く。
 
 次のものは止まる。
 
+- bot が読めない非公開リポジトリ。`Repository not found` になる。Forgejo では `narikiri grant` で bot を足し、GitHub では App を入れる
+- `owner/repo` と読める形の、フォージでない `origin`（`ssh://backup/srv/x`、`backup:~/x.git` など）。`backup:/srv/x` のように
+  `<ホスト>:/<絶対パス>` の形で書けば、手元の `ssh` でつなぐ。ポートが要るなら `[backup:2222]:/srv/x` と書く
 - フォージでない remote のうち、`origin` でないもの（`git push backup` など）。その remote を `origin` にしたリポジトリから実行する
 - フォージでない `origin` の submodule。`origin` とパスが違うため
 - フォージでない `origin` の Git LFS。`git-lfs` は、止まった理由を見せないことがある
 - 自分の git の設定の `insteadOf` か `pushInsteadOf` が、設定のあるホストの HTTPS の URL を `ssh` に書き換えているとき。その規則を外す
-- 設定のあるホストのうち、ポートやユーザー名を読み取れない URL（submodule にだけ書かれた別のポートなど）。エラーに出る `git -c url.….insteadOf=…` を付けて実行する
+- submodule にだけ書かれた、設定のあるホストのポート付きの URL など。`origin` が HTTPS で、`.gitmodules` が
+  `ssh://git@<ホスト>:2222/…` のときに当たる（`origin` も同じ書き出しなら読み替わる）。エラーに出る
+  `narikiri run <名前> -- git -c url.….insteadOf=…` の形で実行する
 
 HTTPS を提供しないホストや、443 以外のポートで提供するホストでは、自分の git の設定にその URL を書く。
 同じ書き出しの規則は、利用者のものが narikiri のものより優先される。前方一致なので、使っている URL の形ごとに要る。

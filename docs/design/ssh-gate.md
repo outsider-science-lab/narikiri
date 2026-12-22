@@ -24,6 +24,10 @@ git は、書き換えを 1 回だけ行う。長い一致が勝ち、同じ長�
 - 利用者は、同じ書き出しの規則で narikiri の読み替えを上書きできる（HTTPS を提供しないホストで使う）。
 - 利用者の規則が HTTPS を `ssh` に戻すこともある。読み替えだけでは防げないので、関門が要る。
 
+親の `git -c` の設定は、`GIT_CONFIG_PARAMETERS` で届き、`GIT_CONFIG_COUNT` より後に読まれる。`credential.helper` のリセットが
+入っていると narikiri のヘルパーまで消えるので、親に `GIT_CONFIG_PARAMETERS` があれば、その末尾にも credential の設定を足す。
+読み替えの設定は足さない。効かなくても、関門が止める。
+
 ## 関門
 
 ### 判定の順番

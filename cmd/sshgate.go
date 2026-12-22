@@ -54,7 +54,7 @@ func sshGate(name string, origins, args []string) error {
 		}
 		for host := range c.Forges {
 			if remote.SameHost(call.Host(), host) {
-				return configuredHostError(host, call)
+				return configuredHostError(name, host, call)
 			}
 		}
 	}
@@ -66,11 +66,11 @@ func sshGate(name string, origins, args []string) error {
 	host := call.Host()
 	return fmt.Errorf(`%s への ssh の接続を止めた。人間の ssh の鍵で通ってしまうため。
 - フォージの別名なら、本来のホストの HTTPS の URL を使う
-- フォージでない宛先なら、それを origin にしたリポジトリの中から実行する
+- フォージでない宛先なら、それを origin にしたリポジトリの中から実行する。origin の URL は <ホスト>:/<絶対パス> の形で書く（ssh://<ホスト>/a/b や <ホスト>:a/b は、フォージの owner/repo と見分けられない）
 - 設定の無いフォージなら、narikiri setup %s --host %s で設定する`, host, name, host)
 }
 
-func configuredHostError(host string, call sshCall) error {
+func configuredHostError(name, host string, call sshCall) error {
 	// git が使った URL の書き出しは渡ってこないので、引数から組み立て直す。
 	prefix := call.Dest + ":"
 	if call.Port != "" {
@@ -79,9 +79,9 @@ func configuredHostError(host string, call sshCall) error {
 		prefix = "ssh://" + call.Dest + "/"
 	}
 	return fmt.Errorf(`%[1]s への ssh の接続を止めた。人間の ssh の鍵で通ってしまうため。HTTPS の URL（https://%[1]s/<owner>/<repo>.git）を使う。
-- URL を変えられないとき（submodule など）: git -c %[2]s … の形で実行する
+- URL を変えられないとき（submodule など）: narikiri run %[2]s -- git -c %[3]s … の形で実行する。insteadOf= の右には、実際の URL（submodule なら .gitmodules にある）の、パスの手前までを書く
 - HTTPS の URL でも止まるとき: git の設定が ssh に書き換えている。git config --show-origin --get-regexp '^url\.' で探して外す`,
-		host, shellQuote("url.https://"+host+"/.insteadOf="+prefix))
+		host, name, shellQuote("url.https://"+host+"/.insteadOf="+prefix))
 }
 
 // sshCall は、git が ssh を呼ぶときの引数。
