@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -155,7 +156,7 @@ func TestRunEnvCredentialFollowsConnectedHost(t *testing.T) {
 	}
 }
 
-// narikiri 自身を起動できないときも、人間の資格情報を聞きに行かずに止まる。
+// narikiri を起動できないときや、起動しても失敗したときも、人間の資格情報を聞きに行かずに止まる。
 func TestCredentialHelperFailureStopsGit(t *testing.T) {
 	writeRunConfig(t)
 	srv := newAuthServer(t)
@@ -165,17 +166,29 @@ func TestCredentialHelperFailureStopsGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	check := func(env map[string]string, want string) {
+		t.Helper()
+		out := lsRemote(t, env, srv.URL+"/owner/repo.git")
+		if got := srv.take(); len(got) != 0 {
+			t.Errorf("資格情報が送られた: %v", got)
+		}
+		if !strings.Contains(out, want) {
+			t.Errorf("出力に %q が無い: %s", want, out)
+		}
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := maps.Clone(env)
+	missing["GIT_CONFIG_VALUE_1"] = strings.Replace(env["GIT_CONFIG_VALUE_1"], filepath.ToSlash(exe), "/no/such/narikiri", 1)
+	check(missing, "/no/such/narikiri: ")
+
 	if err := os.Remove(configPath); err != nil {
 		t.Fatal(err)
 	}
-
-	out := lsRemote(t, env, srv.URL+"/owner/repo.git")
-	if got := srv.take(); len(got) != 0 {
-		t.Errorf("資格情報が送られた: %v", got)
-	}
-	if !strings.Contains(out, "設定が無い") {
-		t.Errorf("理由を示していない: %s", out)
-	}
+	check(env, "設定が無い")
 }
 
 // GitHub のトークンは owner ごとに違うので、URL の owner のものを返す。
@@ -202,6 +215,10 @@ func TestCredentialGetGitHubOwner(t *testing.T) {
 		}
 	}
 
+	if err := cache.Put("ren", "github.com", "dave", "ghs-ren", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
 	tests := []struct {
 		name, in, want string
 	}{
@@ -209,6 +226,7 @@ func TestCredentialGetGitHubOwner(t *testing.T) {
 		{"bob", "capability[]=authtype\nprotocol=https\nhost=github.com\npath=bob/repo.git\nwwwauth[]=Basic realm=\"GitHub\"\n\n",
 			"username=x-access-token\npassword=ghs-bob\n"},
 		{"トークンを用意できない owner", "protocol=https\nhost=github.com\npath=carol/repo.git\n\n", ""},
+		{"別のキャラクターのキャッシュを指す owner", "protocol=https\nhost=github.com\npath=..\\..\\ren\\github.com\\dave/repo.git\n\n", ""},
 		{"パスが無い", "protocol=https\nhost=github.com\n\n", ""},
 		{"ホストが無い", "protocol=https\n\n", ""},
 	}

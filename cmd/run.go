@@ -66,7 +66,7 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 	if tokenErr != nil {
 		// 渡るのは forge.BlockedToken だけで漏れるものが無いので、宛先のずれは検査しない。
 		fmt.Fprintf(warn, "narikiri: 警告: %v\n"+
-			"narikiri: 名義だけを付けて実行する。認証の要る操作（push、gh、fgj など）は失敗する\n", tokenErr)
+			"narikiri: 名義だけを付けて実行する。この宛先への、認証の要る操作（push、gh、fgj など）は失敗する\n", tokenErr)
 		return env, nil
 	}
 	if err := checkHostMismatch(plan.Target.Host, argv); err != nil {

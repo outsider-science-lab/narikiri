@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -94,14 +95,24 @@ func Parse(url string) Target {
 }
 
 // FromCredential は、git が credential helper に渡す host と path から宛先を割り出す。
+// owner/repo の形でなければ、Parse と同じく空の Target を返す。
 //
-// path は先頭の 2 階層だけを見る。Git LFS は owner/repo.git/info/lfs のような続きを付けることがある。
-// owner/repo が揃っていなければ、Parse と同じく空の Target を返す。
+// URL は .gitmodules など、利用者が書いたとは限らない所からも来て、%5C のような表記は git が戻してある。
+// owner はトークンを選ぶキーになるので、フォージが名前に許す文字だけを通す。
 func FromCredential(host, path string) Target {
-	owner, rest, _ := strings.Cut(path, "/")
-	repo, _, _ := strings.Cut(rest, "/")
-	return build(stripPort(host), owner+"/"+repo)
+	h := credentialHost.FindStringSubmatch(host)
+	p := credentialPath.FindStringSubmatch(path)
+	if h == nil || p == nil {
+		return Target{}
+	}
+	return build(h[1], p[1])
 }
+
+var (
+	credentialHost = regexp.MustCompile(`^([A-Za-z0-9.-]+)(?::[0-9]+)?$`)
+	// Git LFS は owner/repo.git の後ろに /info/lfs を付けることがある。
+	credentialPath = regexp.MustCompile(`^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)(?:/info/lfs(?:/.*)?|/)?$`)
+)
 
 // hostPart は最初の "/" までを返す。scheme を剥がした直後の userinfo@host:port を切り出すのに使う。
 func hostPart(s string) string {
