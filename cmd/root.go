@@ -84,7 +84,7 @@ func resolvePlan(name string, gitOpts ...string) (*forge.Plan, error) {
 	plan := forge.Resolve(c, t)
 	plan.NoTarget = noTarget
 	if err != nil {
-		return plan, fmt.Errorf("宛先が無い（--host と --repo で渡せる）: %w", err)
+		return plan, fmt.Errorf("宛先が無い（gh / fgj の宛先は --host と --repo で渡せる）: %w", err)
 	}
 	return plan, nil
 }
