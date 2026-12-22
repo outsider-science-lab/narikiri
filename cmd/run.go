@@ -383,42 +383,80 @@ func mergeEnv(environ []string, env map[string]string) []string {
 }
 
 // checkHostMismatch は、実行するコマンド自身が別のホストを指していないか見る。
-// 見るのは --hostname と、fgj の -R / --repo に書いた HOST/OWNER/REPO、fgj api に渡した URL。
 //
 // GH_TOKEN / FGJ_TOKEN にホスト名は入っていないので、gh / fgj が判定したホストと
 // ラッパーが判定したホストがずれると、**別サーバー宛にそのトークンを送ってしまう**。
 // 送った先が弾くので操作自体は失敗するが、資格情報は既に渡っている。
 // ずれていたら実行前に止める。
 //
+// targetFromArgv と違い、宛先かもしれないものを広く拾う。-- の後ろも見る。
+//
 // resolved が空のときは検査しない。渡るのは forge.BlockedToken だけで、漏れるものが無い。
 func checkHostMismatch(resolved string, argv []string) error {
 	if resolved == "" {
 		return nil
 	}
-	// fgj だけを見る書き方がある。-R は git diff などでは別の意味になる。
-	// gh は、GH_TOKEN を github.com と ghe.com のサブドメインにしか送らない。
-	isFgj := commandName(argv) == "fgj"
+	mismatch := func(source, host string) error {
+		if host == "" || normalizeHost(host) == normalizeHost(resolved) {
+			return nil
+		}
+		return fmt.Errorf(
+			"%[1]s は %[2]s を指しているが、宛先は %[3]s に決まっている。"+
+				"このまま実行すると %[3]s のトークンを %[2]s へ送ってしまうので止めた"+
+				"（--host / --repo を付けているなら、コマンドの宛先と揃えるか外す。付けていないなら --host %[2]s --repo <owner>/<repo> を渡す）",
+			source, host, resolved)
+	}
+
+	// -R や URL は、git diff や grep などでは別の意味になるので、gh / fgj を直接実行するときだけ見る。
+	isGH, isFgj := commandName(argv) == "gh", commandName(argv) == "fgj"
+	if !isGH && !isFgj {
+		// env や timeout から起動する gh / fgj。それより前の --hostname は、docker run などのもの。
+		i := slices.IndexFunc(argv, func(a string) bool {
+			name := commandName([]string{a})
+			return name == "gh" || name == "fgj"
+		})
+		if i < 0 {
+			return nil
+		}
+		argv = argv[i:]
+	}
 	// PR の本文などに書いた URL を宛先と取り違えないよう、URL は api のときだけ見る。
 	isFgjAPI := isFgj && slices.Contains(argv, "api")
+
 	for i, a := range argv {
 		var host string
 		if v, ok := flagValue(argv, i, "--hostname"); ok {
 			host = v
 		} else if v, ok := repoFlagValue(argv, i, shortRepoFlag); ok && isFgj {
 			host = repoHost(v)
+		} else if ok && isGH {
+			host = gheHost(v)
+		} else if isGH {
+			host = gheHost(a)
 		} else if isFgjAPI {
 			host = urlHost(a)
 		}
-		if host != "" && host != resolved {
-			return fmt.Errorf(
-				"コマンドが %s を指しているのに、ラッパーは %s と判定している。"+
-					"このまま実行すると %s のトークンを %s へ送ってしまう"+
-					"（narikiri にも --host %s --repo <owner>/<repo> を渡す）",
-				host, resolved, resolved, host, host)
+		if err := mismatch("コマンド", host); err != nil {
+			return err
 		}
+	}
+	if isGH {
+		return mismatch("環境変数 GH_REPO", gheHost(os.Getenv("GH_REPO")))
 	}
 	return nil
 }
+
+// gheHost は、s の先頭（--name= と スキーム:// と user@ は飛ばす）が ghe.com のサブドメインなら、そのホストを返す。
+// github.com のほかに gh が GH_TOKEN を送るのは、ここだけ。ほかのホストには GH_ENTERPRISE_TOKEN を送り、それは塞いである。
+func gheHost(s string) string {
+	m := gheHostPrefix.FindStringSubmatch(s)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+var gheHostPrefix = regexp.MustCompile(`(?i)^(?:--[a-z-]+=)?(?:[a-z+]+://)?(?:[^@/]*@)?([a-z0-9.-]+\.ghe\.com)(?:[:/?#]|$)`)
 
 // targetRepoFlag は、宛先を読むときの -R。-R、-R<値>、-R=<値> と、-dR のように R で終わるまとめ書きに当たる。
 // R の後ろにも続くまとめ書き（-bRelease/notes など）は、ほかのオプションの値と見分けられないので当てない。

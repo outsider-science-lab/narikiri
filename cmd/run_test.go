@@ -56,6 +56,50 @@ func TestCheckHostMismatch(t *testing.T) {
 			[]string{"git", "diff", "-R", "cmd/testdata/file"}, false},
 		{"フォージ無しの宛先は判定しない", "",
 			[]string{"fgj", "pr", "list", "--hostname", "git.example.com"}, false},
+
+		{"大文字と末尾の / は同じホスト", "code.ledyba.org",
+			[]string{"fgj", "pr", "list", "--hostname", "CODE.ledyba.org/"}, false},
+		{"-R のホストも、ポートが違えば別のサーバー", "code.ledyba.org",
+			[]string{"fgj", "pr", "list", "-R", "code.ledyba.org:3000/owner/repo"}, true},
+		{"ほかのコマンドから起動する fgj の --hostname も見る", "code.ledyba.org",
+			[]string{"env", "X=1", "fgj.exe", "pr", "list", "--hostname", "git.example.com"}, true},
+		{"ほかのコマンドから起動する gh の --hostname も見る", "github.com",
+			[]string{"timeout", "30", "/usr/bin/gh", "api", "user", "--hostname=x.ghe.com"}, true},
+		{"git の --hostname は宛先ではない", "code.ledyba.org",
+			[]string{"git", "--hostname", "web"}, false},
+		{"docker の --hostname は宛先ではない", "code.ledyba.org",
+			[]string{"docker", "run", "--hostname", "web", "alpine"}, false},
+		{"gh / fgj より前の --hostname は、そのコマンドのもの", "code.ledyba.org",
+			[]string{"docker", "run", "--hostname", "web", "tools", "fgj", "pr", "list"}, false},
+		{"ほかのコマンドの -R は見ない", "code.ledyba.org",
+			[]string{"grep", "fgj", "-R", "a/b/c"}, false},
+
+		{"gh の --hostname", "github.com",
+			[]string{"gh", "api", "user", "--hostname", "git.example.com"}, true},
+		{"gh の -R が ghe.com のテナントを指す", "github.com",
+			[]string{"gh", "pr", "list", "-R", "x.ghe.com/owner/repo"}, true},
+		{"つなげて書いた -R が ghe.com のテナントを指す", "github.com",
+			[]string{"gh", "pr", "list", "-dRX.GHE.com/owner/repo"}, true},
+		{"--repo= が ghe.com のテナントを指す", "github.com",
+			[]string{"gh", "pr", "list", "--repo=https://x.ghe.com/owner/repo"}, true},
+		{"gh の引数の URL が ghe.com のテナントを指す", "github.com",
+			[]string{"gh", "pr", "view", "https://x.ghe.com/owner/repo/pull/1"}, true},
+		{"gh の引数の ssh の URL が ghe.com のテナントを指す", "github.com",
+			[]string{"gh", "repo", "clone", "ssh://git@x.ghe.com:22/owner/repo"}, true},
+		{"gh の引数の scp 風の URL が ghe.com のテナントを指す", "github.com",
+			[]string{"gh", "repo", "clone", "git@x.ghe.com:owner/repo"}, true},
+		{"gh の引数の HOST/OWNER/REPO が ghe.com のテナントを指す", "github.com",
+			[]string{"gh", "repo", "view", "-b", "main", "x.ghe.com/owner/repo"}, true},
+		{"gh の長いオプションの値が ghe.com のテナントを指す", "github.com",
+			[]string{"gh", "issue", "develop", "1", "--branch-repo=x.ghe.com/owner/repo"}, true},
+		{"本文の途中の ghe.com は宛先ではない", "github.com",
+			[]string{"gh", "issue", "create", "-b", "詳細は https://x.ghe.com/owner/repo"}, false},
+		{"名前の終わりが似ているだけの別のホスト", "github.com",
+			[]string{"gh", "pr", "list", "-R", "notghe.com/owner/repo"}, false},
+		{"GH_TOKEN を送らないホスト", "github.com",
+			[]string{"gh", "pr", "list", "-R", "git.example.com/owner/repo"}, false},
+		{"gh の -bRefs/heads/x は -R ではない", "github.com",
+			[]string{"gh", "pr", "create", "-bRefs/heads/x"}, false},
 	}
 
 	for _, tt := range tests {
@@ -65,6 +109,26 @@ func TestCheckHostMismatch(t *testing.T) {
 				t.Errorf("checkHostMismatch() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// gh は、-R が無ければ GH_REPO の指すホストへつなぐ。
+func TestCheckHostMismatchGHRepo(t *testing.T) {
+	for _, tt := range []struct {
+		repo, argv string
+		wantErr    bool
+	}{
+		{"x.ghe.com/owner/repo", "gh pr list", true},
+		{"https://x.ghe.com/owner/repo", "gh pr list", true},
+		{"owner/repo", "gh pr list", false},
+		{"git.example.com/owner/repo", "gh pr list", false}, // GH_TOKEN を送らないホスト
+		{"x.ghe.com/owner/repo", "git status", false},
+	} {
+		t.Setenv("GH_REPO", tt.repo)
+		err := checkHostMismatch("github.com", strings.Fields(tt.argv))
+		if (err != nil) != tt.wantErr || err != nil && !strings.Contains(err.Error(), "GH_REPO") {
+			t.Errorf("GH_REPO=%s %s: error = %v, wantErr %v", tt.repo, tt.argv, err, tt.wantErr)
+		}
 	}
 }
 
