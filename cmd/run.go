@@ -22,6 +22,12 @@ import (
 var runCmd = &cobra.Command{
 	Use:   "run <character> -- <command...>",
 	Short: "キャラクター名義でコマンドを実行する",
+	Long: `キャラクター名義でコマンドを実行し、その終了コードをそのまま返す。
+
+コマンドを実行できなかったときの終了コード:
+  125  narikiri 自身の失敗（設定、キャラクター、引数、宛先など）
+  126  コマンドは見つかったが起動できない
+  127  コマンドが見つからない`,
 	Example: `  narikiri run sakurai-koto -- git commit -m "..."
   narikiri run sakurai-koto -- gh pr create
   narikiri run sakurai-koto -- fgj pr create`,
