@@ -44,6 +44,36 @@ func init() {
 	}
 	testPrograms["test-sleep"] = func([]string) { time.Sleep(life) }
 
+	// test-parent を起動し、動き始めたら、そのハンドルを閉じる。終了コードを読めなくなる。
+	testPrograms["test-exec-lost"] = func([]string) {
+		time.AfterFunc(life, func() { os.Exit(1) })
+		stdin, hold, err := os.Pipe()
+		if err != nil {
+			panic(err)
+		}
+		lines, stdout, err := os.Pipe()
+		if err != nil {
+			panic(err)
+		}
+		out := os.Stdout
+		os.Stdin, os.Stdout = stdin, stdout
+		go func() {
+			line, _ := bufio.NewReader(lines).ReadString('\n')
+			var pid uint32
+			fmt.Sscan(line, &pid)
+			fmt.Fprint(out, line)
+			for h := windows.Handle(4); h < 0x10000; h += 4 {
+				if got, err := windows.GetProcessId(h); err == nil && got == pid {
+					windows.CloseHandle(h)
+				}
+			}
+			hold.Close() // test-parent を終わらせる
+		}()
+		err = execCommand(os.Args[0], []string{os.Args[0], "test-parent", "0"}, os.Environ())
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(exitCode(runCmd, err))
+	}
+
 	// 割り込みを受けても、標準入力から 1 行届くまで終わらない。
 	testPrograms["test-interrupt"] = func([]string) {
 		time.AfterFunc(life, func() { os.Exit(1) })
@@ -106,6 +136,7 @@ func TestRunPassesArguments(t *testing.T) {
 	args := []string{
 		"*.md", "?.md", "[ab].md", `a"b`, `a\"b`, "it's", "{a,b}", "~", `a\`, "", "a b",
 		"件名\n\n本文", "a\r\nb", "@a.md", `\(a\)`, `*\`, `a b\`, `\\"*`, `C:\a\*.md`, "a\tb", "$HOME", "%PATH%", "^&|<>()",
+		`\(a`, `\)a`, `\{a`, `\}a`, "a\rb", "a\nb", // どの文字も、1 つだけで囲む理由になる
 		// MSYS のプログラムは、囲んだ中の \\ を 1 つに縮める。C: や \\ホスト\ で始まるものは、読み方が違う。
 		`\\[0-9]`, `a\\b@`, `a\\b c`, `a\\\b c`, `a\\\\b*`, `\\\\\ x`, `a b\\`, `a\\\\"b`, `\\'`, `s/\\ /\\\\/`,
 		`\\localhost\nosuch\*.md`, `\\localhost\nosuch\x(1)`, `\\localhost\\nosuch\\a b\\`,
@@ -414,6 +445,20 @@ func (r *running) interrupt(t *testing.T) {
 	t.Helper()
 	if err := windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, uint32(r.Process.Pid)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 起動した後の失敗は 125 にする。126 だと、使う側は「コマンドは実行されていない」と読む。
+func TestExecCommandLosesProcess(t *testing.T) {
+	c := exec.CommandContext(t.Context(), os.Args[0], "test-exec-lost")
+	c.Stderr = os.Stderr
+	pids, err := c.Output()
+	if len(strings.Fields(string(pids))) != 2 {
+		t.Fatalf("前提: コマンドが動き始めてから、ハンドルを失う。出力 = %q（%v）", pids, err)
+	}
+	openProcesses(t, strings.Fields(string(pids))[1]) // 残った子を、テストの終わりに止める
+	if got := c.ProcessState.ExitCode(); got != exitNarikiri {
+		t.Errorf("終了コード = %d, want %d", got, exitNarikiri)
 	}
 }
 
