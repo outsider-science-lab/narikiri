@@ -90,7 +90,7 @@ func (p *Plan) token(ctx context.Context, cache *tokencache.Cache, needsToken bo
 	default:
 		if p.Target.IsForge() {
 			err = fmt.Errorf(
-				"%s は %s の設定を持っていない（`narikiri setup %s --host %s`）",
+				"%s は %s の設定を持っていない（`narikiri setup %s --host %s`。フォージの別名なら、本来のホストの HTTPS の URL を使う）",
 				p.Character.Name, p.Target.Host, p.Character.Name, p.Target.Host)
 		}
 	}
