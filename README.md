@@ -88,8 +88,8 @@ Claude Code では、`~/.claude/settings.json` の `env` に書く。
 }
 ```
 
-Codex では、同じ値を `~/.codex/config.toml` に書く。`shell_environment_policy` の `include_only` を使っている場合は、
-ここに挙げた名前も加える（一致しない変数は、`set` で入れたものも取り除かれる）。
+Codex では、同じ値を `~/.codex/config.toml` に書く。`shell_environment_policy` の `filters` の `include` か
+`include_only` で残す変数を絞っている場合は、ここに挙げた名前も加える（一致しない変数は、`set` で入れたものも取り除かれる）。
 
 ```toml
 [shell_environment_policy.set]
