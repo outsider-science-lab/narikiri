@@ -55,14 +55,15 @@ func exeExt() string {
 	return ""
 }
 
-// newReleaseServer は releases/latest の JSON と、assets の各資産を配る
+// newReleaseServer は、GitHub と同じく releases/latest を最新リリースのページへ
+// 転送し、assets の各資産を配る
 // httptest サーバーを立てる。hit が非 nil なら資産リクエストの回数を数える。
 func newReleaseServer(t *testing.T, tag string, assets map[string][]byte, hit *atomic.Int32) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/repos/"+ownerRepo+"/releases/latest", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"tag_name": %q}`, tag)
-	})
+	page := "/" + ownerRepo + "/releases/tag/" + tag
+	mux.Handle("/"+ownerRepo+"/releases/latest", http.RedirectHandler(page, http.StatusFound))
+	mux.HandleFunc(page, func(w http.ResponseWriter, r *http.Request) {})
 	for name, data := range assets {
 		name, data := name, data
 		path := "/" + ownerRepo + "/releases/download/" + tag + "/" + name
@@ -104,14 +105,18 @@ func TestFetchLatestHTTPError(t *testing.T) {
 	}
 }
 
-func TestFetchLatestInvalidJSON(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "not json")
-	}))
+// リリースが1つも無いと、GitHub はリリース一覧へ転送する。
+func TestFetchLatestNoRelease(t *testing.T) {
+	list := "/" + ownerRepo + "/releases"
+	mux := http.NewServeMux()
+	mux.Handle(list+"/latest", http.RedirectHandler(list, http.StatusFound))
+	mux.HandleFunc(list, func(w http.ResponseWriter, r *http.Request) {})
+	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 
-	if _, err := FetchLatest(context.Background(), ts.Client(), ts.URL); err == nil {
-		t.Error("JSON でないレスポンスでエラーになるはず")
+	_, err := FetchLatest(context.Background(), ts.Client(), ts.URL)
+	if err == nil || !strings.Contains(err.Error(), "見つかりません") {
+		t.Errorf("FetchLatest() error = %v, リリースが無い旨のエラーがほしい", err)
 	}
 }
 
