@@ -3,6 +3,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -55,6 +56,9 @@ func addTargetFlags(c *cobra.Command) {
 
 // resolvePlan はキャラクターを読み、宛先を決めて Plan を組む。ネットワークには触らない。
 // gitOpts は origin を読むリポジトリを選ぶ git のオプション（remote.FromGit を参照）。
+//
+// git リポジトリの外では、remote.ErrNoRepository と一緒に、宛先の無い Plan も返す。
+// 宛先が無くても続けられる run と resolve は、これを使う。
 func resolvePlan(name string, gitOpts ...string) (*forge.Plan, error) {
 	cfg, err := config.Load(configPath)
 	if err != nil {
@@ -66,15 +70,23 @@ func resolvePlan(name string, gitOpts ...string) (*forge.Plan, error) {
 	}
 
 	var t remote.Target
+	noTarget := false
 	if flagRepo != "" || flagHost != "" {
 		t, err = targetFromFlags(gitOpts)
 	} else {
-		t, _, err = remote.FromGit(gitOpts...)
+		var url string
+		t, url, err = remote.FromGit(gitOpts...)
+		noTarget = url == ""
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, remote.ErrNoRepository) {
 		return nil, err
 	}
-	return forge.Resolve(c, t), nil
+	plan := forge.Resolve(c, t)
+	plan.NoTarget = noTarget
+	if err != nil {
+		return plan, fmt.Errorf("宛先が無い（--host と --repo で渡せる）: %w", err)
+	}
+	return plan, nil
 }
 
 func targetFromFlags(gitOpts []string) (remote.Target, error) {

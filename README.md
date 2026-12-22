@@ -26,7 +26,8 @@ Linux・macOS・Windows のバイナリと入れ方がある。入れたあと�
 | GitHub App を設定したホスト | `GH_TOKEN`（installation access token）+ bot 名義 |
 | Forgejo を設定したホスト | `FGJ_TOKEN` / `FGJ_HOST`（bot の PAT）+ bot 名義 |
 | 設定の無いホスト | コミット名義のみ（`fallback_identity`）と警告 |
-| remote が1つも無い・`owner/repo` の形にならない URL（SSH のパスなど） | コミット名義のみ（`fallback_identity`） |
+| `owner/repo` の形にならない URL（SSH のパスなど） | コミット名義のみ（`fallback_identity`） |
+| 宛先なし（git リポジトリの外・remote が1つも無い） | コミット名義のみ（`fallback_identity`）。`ssh` は塞ぐ |
 
 フォージ上のリポジトリなのにトークンを用意できない場合（ホストの設定が無い、GitHub App が入っていない、
 通信できないなど）も、止めずに名義だけを付けて実行する。`commit` や `rebase` のような手元の操作まで止めると、
@@ -34,7 +35,17 @@ Linux・macOS・Windows のバイナリと入れ方がある。入れたあと�
 このときは `ssh` の接続も止める。空けておくと、人間の SSH 鍵で push が通ってしまうため。
 
 `git` に `-C`・`--git-dir`・`--work-tree` を渡したときは、それが指すリポジトリの `origin` で判定する。
-git リポジトリの外と、`origin` が無くほかの remote だけがあるリポジトリでは、宛先を決められないので止まる。
+
+宛先なしのときも、git の HTTPS は使える。認証は接続先で選ぶので（後述）、`clone` はリポジトリの外からそのまま実行できる。
+
+```bash
+narikiri run sakurai-koto -- git clone https://code.ledyba.org/<owner>/<repo>.git
+```
+
+`ssh` は、人間の SSH 鍵で通ってしまわないよう止める。`ssh` や `gh` / `fgj` を使うときは、`--repo` と `--host` を渡す。
+リポジトリの外では、そのことを警告として標準エラー出力に出す。
+
+`origin` が無くほかの remote だけがあるリポジトリでは、どれが宛先か決められないので止まる。
 `--repo` と `--host` を渡せば実行できる。
 
 使えるトークンが無い枠（`GH_TOKEN` / `GH_ENTERPRISE_TOKEN` / `FGJ_TOKEN`）には、無効な値
@@ -42,7 +53,7 @@ git リポジトリの外と、`origin` が無くほかの remote だけがあ�
 空けておくと `gh` / `fgj` が自分の設定ファイルにある人間のトークンを使い、
 bot のつもりの操作が人間の名義で残ってしまうため。
 
-フォージ無しのリポジトリで `gh` / `fgj` を呼んだときや、GitHub のリポジトリの中から `fgj` を
+宛先なしのときやフォージ無しのリポジトリで `gh` / `fgj` を呼んだときや、GitHub のリポジトリの中から `fgj` を
 呼んだときは、認証エラーになる。宛先を `--repo` と `--host` で渡せば、その宛先のトークンで実行できる。
 
 bot のトークンを別のホストへ送らないよう、`fgj` の `--hostname`、`-R HOST/OWNER/REPO`、`fgj api` に渡した URL の
@@ -64,7 +75,7 @@ git の HTTPS の認証だけは、上の判定によらず、git が実際に�
 GitHub App のインストール ID は設定に持たない。`owner` から実行時に引くので、
 App を新しい org に入れても設定を触らずにそこで動く。
 
-`--repo <owner>/<repo>` と `--host <host>` で明示もできる（git の作業ツリーの外から叩くとき）。
+`--repo <owner>/<repo>` と `--host <host>` で明示もできる（git の作業ツリーの外から `gh` / `fgj` や `ssh` を使うときなど）。
 
 ## 付け忘れを止める
 

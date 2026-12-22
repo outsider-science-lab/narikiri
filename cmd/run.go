@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/outsider-science-lab/narikiri/internal/forge"
+	"github.com/outsider-science-lab/narikiri/internal/remote"
 	"github.com/outsider-science-lab/narikiri/internal/tokencache"
 )
 
@@ -50,7 +52,10 @@ func init() {
 // 理由は warn に出す。標準出力は実行するコマンドのものなので混ぜない。
 func runEnv(name string, argv []string, warn io.Writer) (map[string]string, error) {
 	plan, err := resolvePlan(name, gitLocation(argv)...)
-	if err != nil {
+	if errors.Is(err, remote.ErrNoRepository) {
+		fmt.Fprintf(warn, "narikiri: 警告: %v\n"+
+			"narikiri: 名義だけを付けて実行する。git の HTTPS の認証は接続先で選び、ssh・gh・fgj の認証は塞ぐ\n", err)
+	} else if err != nil {
 		return nil, err
 	}
 	cache, err := tokencache.New()

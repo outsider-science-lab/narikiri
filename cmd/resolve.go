@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/outsider-science-lab/narikiri/internal/remote"
 )
 
 var resolveCmd = &cobra.Command{
@@ -17,7 +20,7 @@ var resolveCmd = &cobra.Command{
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		plan, err := resolvePlan(args[0])
-		if err != nil {
+		if err != nil && !errors.Is(err, remote.ErrNoRepository) {
 			return err
 		}
 
@@ -39,6 +42,9 @@ var resolveCmd = &cobra.Command{
 			fmt.Fprintf(out, "env:        %s\n", strings.Join(env, ", "))
 		}
 
+		if plan.NoTarget {
+			fmt.Fprintf(out, "\n注意: 宛先が無いので、ssh も塞ぐ。git の HTTPS の認証は接続先で選ぶ\n")
+		}
 		if plan.Target.IsForge() && plan.Forge == nil {
 			fmt.Fprintf(out, "\n注意: %s は %s の設定を持っていない（`narikiri setup %s --host %s`）\n",
 				plan.Character.Name, plan.Target.Host, plan.Character.Name, plan.Target.Host)

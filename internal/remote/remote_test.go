@@ -89,20 +89,19 @@ func TestFromGitWithOtherRemoteOnly(t *testing.T) {
 	dir := gitInit(t, "upstream")
 
 	// gh は upstream からも宛先を拾うので、フォージ無しとして通してはいけない。
-	if got, _, err := FromGit("-C", dir); err == nil {
-		t.Errorf("origin が無く upstream があるリポジトリではエラーにするべき: got %+v", got)
+	if got, _, err := FromGit("-C", dir); err == nil || errors.Is(err, ErrNoRepository) {
+		t.Errorf("origin が無く upstream があるリポジトリでは、ErrNoRepository でないエラーにするべき: %+v, %v", got, err)
 	}
 }
 
 func TestFromGitOutsideRepository(t *testing.T) {
 	isolateGit(t)
-	// git リポジトリの外では、宛先を決めようがないのでエラーにする。
+	// 呼び出し側が、宛先の候補を選べないだけの場合と区別できるようにする。
 	dir := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", dir)
 	_, _, err := FromGit("-C", dir)
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 128 {
-		t.Errorf("git リポジトリの外では終了コード 128 のエラーにするべき: %v", err)
+	if !errors.Is(err, ErrNoRepository) {
+		t.Errorf("git リポジトリの外では ErrNoRepository にするべき: %v", err)
 	}
 }
 

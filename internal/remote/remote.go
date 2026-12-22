@@ -21,14 +21,18 @@ type Target struct {
 // IsForge は、この宛先がフォージ上のリポジトリとして解決できたかを返す。
 func (t Target) IsForge() bool { return t.Host != "" && t.Owner != "" }
 
+// ErrNoRepository は、git がリポジトリを開けず、origin を読めなかったことを表す。
+var ErrNoRepository = errors.New("git リポジトリを開けない")
+
 // FromGit は origin の URL を読んで解析する。
 //
 // 見るのはカレントディレクトリのリポジトリ。gitOpts に git のグローバルオプション（"-C", <path> など）を
 // 渡すと、それが指すリポジトリを見る。パスの解釈は git 自身に任せる。
 // linked worktree や submodule の中でも、git 自身がそこの設定を解決するので追加の処理は要らない。
 //
-// remote が1つも無いリポジトリ（git init しただけ、など）は「フォージ無し」として空の Target を返す。
-// origin は無いが他の remote があるリポジトリと、git リポジトリの外ではエラーにする。
+// remote が1つも無いリポジトリ（git init しただけ、など）では、空の Target と空の URL を返す。
+// git リポジトリの外では ErrNoRepository を返す。続けられるかどうかは呼び出し側が決める。
+// origin は無いが他の remote があるリポジトリでは、それ以外のエラーにする。
 // gh は origin 以外の remote（upstream など）からも宛先を拾うので、そこをフォージ無しとして
 // 通すと、宛先があるのに認証だけが塞がれた状態で gh が動いてしまう。
 func FromGit(gitOpts ...string) (Target, string, error) {
@@ -51,8 +55,11 @@ func FromGit(gitOpts ...string) (Target, string, error) {
 		}
 		return Target{}, "", nil
 	}
+	if exitErr != nil && exitErr.ExitCode() == 128 {
+		return Target{}, "", fmt.Errorf("%w: %s", ErrNoRepository, strings.TrimSpace(string(exitErr.Stderr)))
+	}
 	if err != nil {
-		return Target{}, "", fmt.Errorf("origin の URL を読めない（git リポジトリの中で実行しているか、--repo / --host を渡す）: %w", err)
+		return Target{}, "", fmt.Errorf("origin の URL を読めない: %w", err)
 	}
 	url := strings.TrimSpace(string(out))
 	return Parse(url), url, nil
