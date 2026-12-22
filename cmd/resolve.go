@@ -43,7 +43,7 @@ var resolveCmd = &cobra.Command{
 		}
 
 		if plan.NoTarget {
-			fmt.Fprintf(out, "\n注意: 宛先が無いので、ssh も塞ぐ。git の HTTPS の認証は接続先で選ぶ\n")
+			fmt.Fprintf(out, "\n注意: 宛先が無いので、gh / fgj は塞ぐ。git の認証は接続先で選ぶ\n")
 		}
 		if err != nil {
 			fmt.Fprintf(out, "理由: %v\n", err)

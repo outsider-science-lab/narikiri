@@ -44,7 +44,7 @@ var runCmd = &cobra.Command{
 			return err
 		}
 
-		if err := execCommand(path, args[1:], mergeEnv(dropBlockedSSH(os.Environ()), env)); err != nil {
+		if err := execCommand(path, args[1:], mergeEnv(os.Environ(), env)); err != nil {
 			return &codedError{exitCannotRun, err}
 		}
 		return nil
@@ -80,15 +80,13 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 	plan, err := resolvePlan(name, gitLocation(argv)...)
 	if plan != nil && plan.NoTarget {
 		if t := targetFromArgv(argv); t.IsForge() {
-			// NoTarget は残す。コマンドが中で git を呼んだときに、人間の ssh の鍵を使わせない。
 			plan = forge.Resolve(plan.Character, t)
-			plan.NoTarget = true
 			err = nil
 		}
 	}
 	if errors.Is(err, remote.ErrNoRepository) {
 		fmt.Fprintf(warn, "narikiri: 警告: %v\n"+
-			"narikiri: 名義だけを付けて実行する。git の HTTPS の認証は接続先で選び、ssh・gh・fgj の認証は塞ぐ\n", err)
+			"narikiri: 名義だけを付けて実行する。git の認証は接続先で選び、gh・fgj の認証は塞ぐ\n", err)
 	} else if err != nil {
 		return nil, err
 	}
@@ -102,13 +100,19 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 		return nil, err
 	}
 
+	// remote は、宛先を決める --host / --repo とは関わりなく、git が実際に使うものを読む。
+	gitOpts := gitGlobalOptions(argv)
+	remotes := remote.Remotes(gitOpts...)
 	urls := slices.Clone(argv) // git に直接渡した URL もある
-	for _, r := range remote.Remotes(gitGlobalOptions(argv)...) {
+	for _, r := range remotes {
 		urls = append(urls, r.URL)
 	}
 
 	env, tokenErr := plan.Env(ctx(), cache)
-	// トークンを用意できなくても要る。下の分岐より後に置くと、そのときだけ人間の認証で通ってしまう。
+	// この 2 つは、トークンを用意できなくても要る。下の分岐より後に置くと、そのときだけ人間の認証で通ってしまう。
+	if err := putSSHGate(env, name, nonForgeOrigins(remotes), gitOpts); err != nil {
+		return nil, err
+	}
 	putGitConfig(env, parentConfigs, append(forge.CredentialConfig(helper), forge.HTTPSRewrites(plan.Character, urls)...))
 	if tokenErr != nil {
 		// 渡るのは forge.BlockedToken だけで漏れるものが無いので、宛先のずれは検査しない。
@@ -232,23 +236,6 @@ func gitOptions(argv []string, withConfig bool) []string {
 		}
 	}
 	return opts
-}
-
-// dropBlockedSSH は、親の環境 environ が narikiri の塞ぎで ssh を止めていたら、それを取り除く。
-//
-// 名義と認証を最初から塞いだ環境（README の「付け忘れを止める」）や、宛先の違う narikiri run の
-// 中から呼ばれたときに、付けたままだと、使える宛先の ssh まで通らない。
-// この宛先でも塞ぐ必要があれば、forge.Env が改めて付ける。利用者が自分で設定した値には触らない。
-func dropBlockedSSH(environ []string) []string {
-	if !slices.ContainsFunc(environ, func(kv string) bool {
-		v, ok := strings.CutPrefix(kv, "GIT_SSH_COMMAND=")
-		return ok && strings.HasPrefix(v, forge.BlockedSSHPrefix)
-	}) {
-		return environ
-	}
-	return slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
-		return strings.HasPrefix(kv, "GIT_SSH_COMMAND=") || strings.HasPrefix(kv, "GIT_SSH_VARIANT=")
-	})
 }
 
 // mergeEnv は、親の環境 environ に env を重ねる。同じ名前のものは親の側を取り除く。

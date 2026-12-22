@@ -3,8 +3,6 @@ package forge
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -226,7 +224,7 @@ func TestEnvNeverLeavesTokenSlotEmpty(t *testing.T) {
 }
 
 // トークンを用意できないフォージでも、手元の操作のために名義は付ける。
-// 認証は人間のものに落ちないよう ssh も含めて塞ぎ、足りないものは tokenErr で名指しする。
+// gh / fgj の認証は人間のものに落ちないよう塞ぎ、足りないものは tokenErr で名指しする。
 func TestEnvWithoutTokenKeepsIdentityAndBlocksAuth(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	c := newTestCharacter(t)
@@ -264,42 +262,7 @@ func TestEnvWithoutTokenKeepsIdentityAndBlocksAuth(t *testing.T) {
 					t.Errorf("%s = %q, want %q", k, env[k], want)
 				}
 			}
-
-			// 人間の ssh（core.sshCommand で代用する）が呼ばれず、塞ぐ側のコマンドで失敗する。
-			dir := t.TempDir()
-			cmd := exec.CommandContext(t.Context(), "git",
-				"-c", "core.sshCommand=echo human-ssh >&2; false #", "ls-remote", "ssh://git@example.invalid:2222/owner/repo.git")
-			cmd.Dir = dir
-			cmd.Env = os.Environ()
-			for k, v := range env {
-				cmd.Env = append(cmd.Env, k+"="+v)
-			}
-			out, err := cmd.CombinedOutput()
-			if err == nil || strings.Contains(string(out), "human-ssh") || !strings.Contains(string(out), "ssh の接続を止めた") {
-				t.Errorf("ssh が塞がれていない: err = %v, 出力 = %s", err, out)
-			}
 		})
-	}
-}
-
-// トークンのある宛先と、フォージでない宛先（backup:/srv/... など）の ssh には触らない。
-func TestEnvLeavesSSHAlone(t *testing.T) {
-	c := newTestCharacter(t)
-	cache, err := tokencache.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, target := range []remote.Target{
-		{Host: "code.ledyba.org", Owner: "owner", Repo: "repo"},
-		remote.Parse("backup:/srv/git/outsider-science-lab/narikiri"),
-	} {
-		env, tokenErr := Resolve(c, target).Env(t.Context(), cache)
-		if tokenErr != nil {
-			t.Fatalf("%+v: %v", target, tokenErr)
-		}
-		if v, ok := env["GIT_SSH_COMMAND"]; ok {
-			t.Errorf("%+v: GIT_SSH_COMMAND = %q, want 設定しない", target, v)
-		}
 	}
 }
 

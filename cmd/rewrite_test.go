@@ -105,9 +105,7 @@ func TestRunEnvSSHOriginUsesBotToken(t *testing.T) {
 	repo := initRepo(t, base+"owner/repo.git")
 	// submodule の URL は、相対でも絶対でも、親と同じ書き出しになる。
 	for name, url := range map[string]string{"sub-abs": base + "owner/sub.git", "sub-rel": "../sub.git"} {
-		gitIn(t, repo, "config", "-f", ".gitmodules", "submodule."+name+".path", name)
-		gitIn(t, repo, "config", "-f", ".gitmodules", "submodule."+name+".url", url)
-		gitIn(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+","+name)
+		addSubmodule(t, repo, name, url)
 	}
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "test")
 	t.Chdir(repo)
@@ -216,4 +214,12 @@ func gitIn(t *testing.T, dir string, args ...string) {
 	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
+}
+
+// addSubmodule は、url の submodule を、中身を取らずに repo に登録する。
+func addSubmodule(t *testing.T, repo, name, url string) {
+	t.Helper()
+	gitIn(t, repo, "config", "-f", ".gitmodules", "submodule."+name+".path", name)
+	gitIn(t, repo, "config", "-f", ".gitmodules", "submodule."+name+".url", url)
+	gitIn(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+","+name)
 }

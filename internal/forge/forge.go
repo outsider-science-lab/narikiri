@@ -20,16 +20,8 @@ import (
 // サーバーやコマンドのエラー文にそのまま出ることがあるので、出どころの分かる文字列にしている。
 const BlockedToken = "narikiri-blocked"
 
-// blockedSSHCommand は、ssh の代わりに git に呼ばせる、必ず失敗するコマンド。
-// git は後ろに ssh の引数を足して sh に渡すので、関数で受けて捨てる。
-const blockedSSHCommand = BlockedSSHPrefix + `使える認証が無いので ssh の接続を止めた" >&2; exit 1; }; f`
-
-// blockedSSHNoTarget は、宛先が無いときの blockedSSHCommand。
-// --host / --repo は勧めない。渡すと塞ぎが外れ、bot ではなく人間の鍵で通ってしまう。
-const blockedSSHNoTarget = BlockedSSHPrefix + `宛先が無いので ssh の接続を止めた（HTTPS の URL を使う。フォージでない宛先なら origin に登録する）" >&2; exit 1; }; f`
-
-// BlockedSSHPrefix は、narikiri が ssh を塞ぐために入れた GIT_SSH_COMMAND の書き出し。
-// README の「付け忘れを止める」の設定例も、同じ書き出しにしてある。
+// BlockedSSHPrefix は、README の「付け忘れを止める」の設定例が GIT_SSH_COMMAND に入れる塞ぎの書き出し。
+// narikiri run は、これを見て、利用者の ssh の設定ではないと判断する。
 const BlockedSSHPrefix = `f() { echo "narikiri: `
 
 // Plan は「この宛先ではこう振る舞う」という決定。ネットワークには触っていない。
@@ -196,18 +188,6 @@ func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache) (env map[string
 		// fgj は FGJ_HOST より FGJ_HOSTNAME を優先する。親の環境に別のホストが入っていると、
 		// そこへ bot のトークンを送ってしまう。
 		env["FGJ_HOSTNAME"] = p.Target.Host
-	}
-
-	// 宛先がフォージなのに認証を用意できないときは、ssh も塞ぐ。
-	// 空けておくと、人間の SSH 鍵で push が通ってしまう。
-	// 宛先が無いときも同じ。HTTPS は credentialHelper が接続先で選ぶが、ssh の鍵は選べない。
-	if tokenErr != nil || p.NoTarget {
-		env["GIT_SSH_COMMAND"] = blockedSSHCommand
-		if p.NoTarget {
-			env["GIT_SSH_COMMAND"] = blockedSSHNoTarget
-		}
-		// 種類を決めておかないと、git が調べるためにコマンドを余分に呼ぶことがある。
-		env["GIT_SSH_VARIANT"] = "ssh"
 	}
 
 	return env, tokenErr

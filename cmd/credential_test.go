@@ -30,7 +30,7 @@ func TestMain(m *testing.M) {
 	// 塞いだ環境（README の「付け忘れを止める」）や narikiri run の中でテストを流しても、
 	// 親の名義や認証の設定が入り込まないようにする。
 	for _, kv := range os.Environ() {
-		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "GIT_") {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "GIT_") || strings.HasPrefix(name, "NARIKIRI_SSH_") {
 			os.Unsetenv(name)
 		}
 	}

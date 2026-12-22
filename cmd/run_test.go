@@ -259,7 +259,7 @@ func TestRunEnvUnconfiguredHostAllowsLocalCommit(t *testing.T) {
 }
 
 // 宛先が無くても、git の HTTPS の認証は接続先で選べるので、clone のような操作を止めない。
-// ssh と gh / fgj は接続先で選べないので、人間の認証に落ちないよう塞ぐ。
+// gh / fgj は接続先で選べないので、人間の認証に落ちないよう塞ぐ。ssh も、通してよい origin が無いので止まる。
 func TestRunWithoutTarget(t *testing.T) {
 	outside := t.TempDir()
 	noRemote := t.TempDir()
@@ -345,7 +345,7 @@ func TestResolveOutsideRepository(t *testing.T) {
 	if err := resolveCmd.RunE(resolveCmd, []string{"koto"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "ssh も塞ぐ") || !strings.Contains(out.String(), "not a git repository") {
+	if !strings.Contains(out.String(), "gh / fgj は塞ぐ") || !strings.Contains(out.String(), "not a git repository") {
 		t.Errorf("塞ぐことと、その理由を出していない: %s", out.String())
 	}
 }
@@ -431,8 +431,10 @@ func testRepoFlag(t *testing.T, dir string) {
 		t.Errorf("宛先が分かったのに警告した: %s", warn.String())
 	}
 	// gh / fgj が中で git を呼んでも、人間の ssh の鍵には落とさない。
-	if !strings.HasPrefix(env["GIT_SSH_COMMAND"], forge.BlockedSSHPrefix) {
-		t.Errorf("ssh が塞がれていない: %q", env["GIT_SSH_COMMAND"])
+	t.Setenv(asNarikiri, "1")
+	t.Setenv("GIT_SSH_COMMAND", fakeSSH("human-ssh"))
+	if out := lsRemote(t, env, "ssh://git@example.invalid/owner/repo.git"); strings.Contains(out, "human-ssh") || !strings.Contains(out, "ssh の接続を止めた") {
+		t.Errorf("ssh が塞がれていない: %s", out)
 	}
 
 	// -R と --hostname が食い違えば、トークンを別のホストへ送らないよう止める。
