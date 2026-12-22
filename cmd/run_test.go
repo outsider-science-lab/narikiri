@@ -172,9 +172,9 @@ func TestRunEnvFollowsGitLocation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if env["GIT_COMMITTER_EMAIL"] != tt.wantEmail || env["NARIKIRI_TOKEN"] != tt.wantToken {
+			if env["GIT_COMMITTER_EMAIL"] != tt.wantEmail || env["FGJ_TOKEN"] != tt.wantToken {
 				t.Errorf("email = %q, token = %q, want %q, %q",
-					env["GIT_COMMITTER_EMAIL"], env["NARIKIRI_TOKEN"], tt.wantEmail, tt.wantToken)
+					env["GIT_COMMITTER_EMAIL"], env["FGJ_TOKEN"], tt.wantEmail, tt.wantToken)
 			}
 		})
 	}

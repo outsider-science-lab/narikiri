@@ -3,6 +3,7 @@ package forge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/outsider-science-lab/narikiri/internal/config"
@@ -83,16 +84,20 @@ func (p *Plan) Token(ctx context.Context, cache *tokencache.Cache) (string, erro
 	return "", nil
 }
 
-// credentialUser は git の credential helper が返す username。
-// remote が HTTPS のときだけ使われる。トークンが無い宛先では BlockedToken と組になる。
-func (p *Plan) credentialUser() string {
+// Credential は、git の credential helper が返す username とトークンを返す。
+// remote が HTTPS のときだけ使われる。返せるトークンが無ければエラーにする。
+func (p *Plan) Credential(ctx context.Context, cache *tokencache.Cache) (user, token string, err error) {
+	token, err = p.Token(ctx, cache)
+	if err != nil {
+		return "", "", err
+	}
 	switch p.Kind() {
 	case config.KindGitHubApp:
-		return "x-access-token"
+		return "x-access-token", token, nil
 	case config.KindForgejo:
-		return p.Forge.Login
+		return p.Forge.Login, token, nil
 	}
-	return BlockedToken
+	return "", "", errors.New("フォージ上のリポジトリの URL として読めない")
 }
 
 // Env はコマンドに注入する環境変数を組み立てる。必要ならトークンを発行する。
@@ -104,7 +109,10 @@ func (p *Plan) credentialUser() string {
 // トークンを用意できなくても、返した環境変数は使える。名義を付け、認証を塞いだものになっていて、
 // commit や rebase のような手元の操作はそのまま動く。tokenErr はそのときの理由で、
 // 認証エラーだけでは何が足りないのか分からないので、呼び出し側が利用者に見せる。
-func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache) (env map[string]string, tokenErr error) {
+//
+// credentialHelper は、git の credential.helper に登録する値。GH_TOKEN / FGJ_TOKEN と違い、
+// git の HTTPS の認証は、接続先が決まってからこれが選ぶ。
+func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache, credentialHelper string) (env map[string]string, tokenErr error) {
 	token, tokenErr := p.Token(ctx, cache)
 
 	env = map[string]string{
@@ -143,17 +151,16 @@ func (p *Plan) Env(ctx context.Context, cache *tokencache.Cache) (env map[string
 	}
 
 	// KEY_0 の空文字で既存の credential.helper 一覧をリセットし（人間の資格情報が
-	// 使われるのを防ぐ）、KEY_1 でトークンを返すヘルパーを登録する。
-	// トークンが無いときも登録するのは、ヘルパーが何も返さないと git が
-	// GIT_ASKPASS（エディタが人間の資格情報を返すことがある）に聞きに行くため。
-	// $NARIKIRI_TOKEN はシングルクォートのまま渡し、ヘルパー実行時に展開させる。
-	env["NARIKIRI_TOKEN"] = token
-	env["GIT_CONFIG_COUNT"] = "2"
+	// 使われるのを防ぐ）、KEY_1 で narikiri のヘルパーを登録する。
+	// useHttpPath を立てないと、git はリポジトリのパスをヘルパーに渡さない。
+	// GitHub のトークンは owner ごとに違うので、ホストだけでは選べない。
+	env["GIT_CONFIG_COUNT"] = "3"
 	env["GIT_CONFIG_KEY_0"] = "credential.helper"
 	env["GIT_CONFIG_VALUE_0"] = ""
 	env["GIT_CONFIG_KEY_1"] = "credential.helper"
-	env["GIT_CONFIG_VALUE_1"] = fmt.Sprintf(
-		`!f() { echo username=%s; echo "password=${NARIKIRI_TOKEN}"; }; f`, p.credentialUser())
+	env["GIT_CONFIG_VALUE_1"] = credentialHelper
+	env["GIT_CONFIG_KEY_2"] = "credential.useHttpPath"
+	env["GIT_CONFIG_VALUE_2"] = "true"
 
 	return env, tokenErr
 }

@@ -93,6 +93,16 @@ func Parse(url string) Target {
 	return Target{}
 }
 
+// FromCredential は、git が credential helper に渡す host と path から宛先を割り出す。
+//
+// path は先頭の 2 階層だけを見る。Git LFS は owner/repo.git/info/lfs のような続きを付けることがある。
+// owner/repo が揃っていなければ、Parse と同じく空の Target を返す。
+func FromCredential(host, path string) Target {
+	owner, rest, _ := strings.Cut(path, "/")
+	repo, _, _ := strings.Cut(rest, "/")
+	return build(stripPort(host), owner+"/"+repo)
+}
+
 // hostPart は最初の "/" までを返す。scheme を剥がした直後の userinfo@host:port を切り出すのに使う。
 func hostPart(s string) string {
 	if i := strings.Index(s, "/"); i >= 0 {

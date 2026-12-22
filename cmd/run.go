@@ -57,7 +57,12 @@ func runEnv(name string, argv []string, warn io.Writer) (map[string]string, erro
 		return nil, err
 	}
 
-	env, tokenErr := plan.Env(ctx(), cache)
+	helper, err := credentialHelper(name)
+	if err != nil {
+		return nil, err
+	}
+
+	env, tokenErr := plan.Env(ctx(), cache, helper)
 	if tokenErr != nil {
 		// 渡るのは forge.BlockedToken だけで漏れるものが無いので、宛先のずれは検査しない。
 		fmt.Fprintf(warn, "narikiri: 警告: %v\n"+
