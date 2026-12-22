@@ -49,10 +49,7 @@ var runCmd = &cobra.Command{
 			return err
 		}
 
-		if err := execCommand(path, args[1:], mergeEnv(os.Environ(), env)); err != nil {
-			return &codedError{exitCannotRun, err}
-		}
-		return nil
+		return execCommand(path, args[1:], mergeEnv(os.Environ(), env))
 	},
 }
 

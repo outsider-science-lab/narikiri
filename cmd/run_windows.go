@@ -19,7 +19,11 @@ func execCommand(path string, args []string, environ []string) error {
 	c.Stdin = os.Stdin
 	c.Stdout = os.Stdout
 	c.Stderr = os.Stderr
-	if err := c.Run(); err != nil {
+	// 126 は「コマンドは実行されていない」と読むので、起動した後の失敗には付けない。
+	if err := c.Start(); err != nil {
+		return &codedError{exitCannotRun, err}
+	}
+	if err := c.Wait(); err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			os.Exit(ee.ExitCode())
