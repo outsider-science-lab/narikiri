@@ -90,10 +90,22 @@ AI エージェントの環境変数に次の値を入れておくと、付け�
 - 動くもの: `status`・`diff`・`log`・`switch` など、名義も認証も使わない操作と、認証の要らない HTTPS の fetch
 
 名前が空だと、git は `user.name` の設定があってもコミットを拒み、エラーにメールアドレスの欄を出す。そこに直し方を書いてある。
+同じ理由で、自分でコミットを作るテストやスクリプトも、一時リポジトリに `user.name` を設定していても止まる。
 `GIT_SSH_COMMAND` の `f() { echo "narikiri: ` という書き出しは変えない。`narikiri run` は、これを見て塞ぎを外す。
 
-git 用の環境変数を消すスクリプト（`unset $(git rev-parse --local-env-vars)` など）の中では、HTTPS の認証の塞ぎだけが
-外れ、手元の設定が使われる。
+付け忘れて止まったら、`narikiri run` を付けて同じコマンドをやり直す。途中の状態が残る次の操作だけは、続け方が違う。
+
+| 止まった操作 | 続け方 |
+|---|---|
+| `rebase`・`pull --rebase` | `git rebase --abort` で戻してから、`narikiri run` を付けてやり直す |
+| `cherry-pick` | `narikiri run` を付けて `git cherry-pick --continue` |
+| `revert` | 取り消す変更がステージに残っているので、`narikiri run` を付けて `git commit --no-edit` |
+
+次のものは塞げず、手元の設定がそのまま使われる。
+
+- `~/.netrc`、URL に埋め込んだ資格情報、`http.<url>.extraHeader`
+- git 用の環境変数を消すスクリプト（`unset $(git rev-parse --local-env-vars)` など）の中の、HTTPS の認証
+- Windows から `wsl` で実行したコマンド（環境変数が WSL の中に届かない）
 
 ## 設定
 

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/outsider-science-lab/narikiri/internal/forge"
 )
 
 // readmeBlockEnv は、README の「付け忘れを止める」に載せた環境変数を読む。
@@ -34,6 +36,11 @@ func readmeBlockEnv(t *testing.T) map[string]string {
 // narikiri run を付ければ、キャラクターのものに置き換わる。
 func TestAmbientBlock(t *testing.T) {
 	blockEnv := readmeBlockEnv(t) // カレントディレクトリを移す前に読む
+	for _, name := range []string{"GH_TOKEN", "GH_ENTERPRISE_TOKEN", "FGJ_TOKEN"} {
+		if blockEnv[name] != forge.BlockedToken {
+			t.Errorf("README の %s = %q, want %q", name, blockEnv[name], forge.BlockedToken)
+		}
+	}
 	writeRunConfig(t)
 	t.Chdir(initRepo(t, "https://code.ledyba.org/owner/repo.git"))
 
@@ -110,6 +117,24 @@ func TestAmbientBlock(t *testing.T) {
 	}
 	if out, _ := run(ssh...); strings.Contains(out, guide) || !strings.Contains(out, "human-ssh") {
 		t.Errorf("narikiri run を付けても ssh が塞がれたまま: %s", out)
+	}
+
+	// 宛先のトークンが無い narikiri run は ssh を塞ぐ。その中から使える宛先を指せば、塞ぎは外れる。
+	narikiri := []string{os.Args[0], "--config", configPath, "run", "koto"}
+	outer := append(slices.Clone(narikiri), "--host", "unknown.example", "--repo", "owner/repo", "--")
+	for _, tt := range []struct {
+		name  string
+		args  []string
+		human bool
+	}{
+		{"外側だけ", append(slices.Clone(outer), append([]string{"git"}, ssh...)...), false},
+		{"入れ子", append(slices.Clone(outer), append(append(slices.Clone(narikiri), "--", "git"), ssh...)...), true},
+	} {
+		c := exec.CommandContext(t.Context(), tt.args[0], tt.args[1:]...)
+		out, _ := c.CombinedOutput()
+		if strings.Contains(string(out), "human-ssh") != tt.human {
+			t.Errorf("%s: 手元の ssh が使われたか = %v, want %v: %s", tt.name, !tt.human, tt.human, out)
+		}
 	}
 }
 
