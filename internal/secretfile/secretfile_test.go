@@ -37,9 +37,8 @@ func TestCheckDetectsLoosePermission(t *testing.T) {
 }
 
 // Check が案内する icacls コマンドをそのまま実行すると、実際に直る（Windows 専用）。
-// /inheritance:r は継承された ACE しか消さず、/grant:r は列挙した trustee 自身の
-// 権限しか置き換えないので、icacls /grant で明示的に足された ACE は /remove:g が
-// 無いと残ってしまう（残ったままだと Check が通り続けてしまい、この回帰に気付けない）。
+// loosen が付ける明示的な ACE は /inheritance:r や /grant:r では消えないので、
+// それも含めて外れることを見る。
 func TestCheckFixCommandActuallyFixes(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("icacls コマンドの検証は Windows 専用")
@@ -54,15 +53,7 @@ func TestCheckFixCommandActuallyFixes(t *testing.T) {
 	if err == nil {
 		t.Fatal("緩いファイルの Check が通ってしまった")
 	}
-	lines := strings.Split(strings.TrimRight(err.Error(), "\n"), "\n")
-	cmd := lines[len(lines)-1]
-
-	// cmd.exe /C に渡すと、Go の exec が引数中の `"` をリテラルとしてエスケープして
-	// しまい、icacls 側の引用符が壊れる。PowerShell の -Command はスクリプト文字列を
-	// そのまま渡せるので、案内文をそのまま実行できる。
-	if out, runErr := exec.Command("powershell", "-NoProfile", "-Command", cmd).CombinedOutput(); runErr != nil {
-		t.Fatalf("案内された icacls コマンドが失敗した: %v\ncmd: %s\n%s", runErr, cmd, out)
-	}
+	runFixCommands(t, err, path)
 	if err := Check(path); err != nil {
 		t.Errorf("案内どおり直したはずなのに Check がまだ失敗する: %v", err)
 	}
@@ -143,6 +134,29 @@ func TestCheckMentionsDirectoryWhenInherited(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), `icacls "`+dir+`"`) {
 		t.Errorf("ディレクトリを直す icacls コマンドが見当たらない: %v", err)
+	}
+}
+
+// runFixCommands は、Check のエラーが案内する icacls のうち path を直すものを、
+// 上から順に 1 行ずつそのまま実行する（Windows 専用）。親ディレクトリを直すものは
+// 実行しない。
+func runFixCommands(t *testing.T, checkErr error, path string) {
+	t.Helper()
+	ran := false
+	for _, cmd := range strings.Split(checkErr.Error(), "\n") {
+		if !strings.HasPrefix(cmd, `icacls "`+path+`"`) {
+			continue
+		}
+		ran = true
+		// cmd.exe /C に渡すと、Go の exec が引数中の `"` をリテラルとしてエスケープして
+		// しまい、icacls 側の引用符が壊れる。PowerShell の -Command はスクリプト文字列を
+		// そのまま渡せるので、案内文をそのまま実行できる。
+		if out, err := exec.Command("powershell", "-NoProfile", "-Command", cmd).CombinedOutput(); err != nil {
+			t.Fatalf("案内された icacls コマンドが失敗した: %v\ncmd: %s\n%s", err, cmd, out)
+		}
+	}
+	if !ran {
+		t.Fatalf("ファイルを直す icacls コマンドが見当たらない: %v", checkErr)
 	}
 }
 

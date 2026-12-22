@@ -237,11 +237,9 @@ func Check(path string) error {
 		return fmt.Errorf("%s の DACL を読めない: %w", path, err)
 	}
 	if dacl == nil {
-		return insecureError(path, nil, false, "DACL が無い（誰でもアクセスできる）")
+		return insecureError(path, false, "DACL が無い（誰でもアクセスできる）")
 	}
-	// 見つかった許可対象外の trustee は途中で止めず全部集める。継承ではなく
-	// 明示的に付いた ACE（icacls /grant で後から足されたものなど）は
-	// /inheritance:r では消えないので、/remove:g で個別に外す必要がある。
+	// 見つかった許可対象外の trustee は、途中で止めず全部集めてエラーに載せる。
 	// 継承された ACE（INHERITED_ACE）が混じっていたら、ファイルだけ直しても
 	// 親ディレクトリの DACL がそのままなので、次に config.yaml が作り直された
 	// ときに戻ることも案内する。
@@ -270,7 +268,7 @@ func Check(path string) error {
 		}
 	}
 	if len(extra) > 0 {
-		return insecureError(path, extra, inherited, fmt.Sprintf("%s に許可 ACE がある", strings.Join(reasons, ", ")))
+		return insecureError(path, inherited, fmt.Sprintf("%s に許可 ACE がある", strings.Join(reasons, ", ")))
 	}
 	return nil
 }
@@ -282,13 +280,15 @@ func Check(path string) error {
 // BUILTIN\Administrators や SYSTEM のとき（管理者昇格で作った場合など）は
 // 非昇格の現在のユーザーに ACE が1つも残らず、案内どおり直した瞬間に自分の
 // config を読めなくなる。正常系（owner == self）では self にしても結果は同じ。
-// extra は DACL に載っていた許可対象外の trustee で、/remove:g で個別に外す。
 // /inheritance:r は継承された ACE しか消さず、/grant:r は列挙した trustee 自身の
-// 権限しか置き換えないので、明示的に付いた ACE を消すには /remove:g が要る。
-// inherited は、extra の中に継承された ACE が含まれていたか。含まれていれば、
+// 権限しか置き換えないので、明示的に付いた ACE は先に /reset で消す。/remove:g で
+// 個別に外す形にはしない。削除されたユーザーのものなど、アカウントに対応付けられない
+// SID を渡すと、icacls が 1332（ERROR_NONE_MAPPED）で何も直さずに失敗するため。
+// /reset はほかの指定と併用できないので、コマンドは 2 行に分かれる。
+// inherited は、許可対象外の ACE の中に継承された ACE が含まれていたか。含まれていれば、
 // 案内する icacls はファイルだけを直すので、親ディレクトリの DACL も同様に
 // 締めないと次の同期（git pull など）で緩さが戻ることを併せて案内する。
-func insecureError(path string, extra []*windows.SID, inherited bool, reason string) error {
+func insecureError(path string, inherited bool, reason string) error {
 	self, err := currentUserSID()
 	if err != nil {
 		return fmt.Errorf("%s が所有者以外から触れる（%s）が、直し方を組めない: %w", path, reason, err)
@@ -302,14 +302,12 @@ func insecureError(path string, extra []*windows.SID, inherited bool, reason str
 		return fmt.Errorf("%s が所有者以外から触れる（%s）が、直し方を組めない: %w", path, reason, err)
 	}
 	var b strings.Builder
+	fmt.Fprintf(&b, "icacls \"%s\" /reset\n", path)
 	fmt.Fprintf(&b, `icacls "%s" /inheritance:r`, path)
-	for _, sid := range extra {
-		fmt.Fprintf(&b, ` /remove:g "*%s"`, sid.String())
-	}
 	fmt.Fprintf(&b, ` /grant:r "*%s:(F)" "*%s:(F)" "*%s:(F)"`, system.String(), admins.String(), self.String())
 
 	if !inherited {
-		return fmt.Errorf("%s が所有者以外から触れる（%s）。次で直す:\n%s", path, reason, b.String())
+		return fmt.Errorf("%s が所有者以外から触れる（%s）。次を上から順に実行して直す:\n%s", path, reason, b.String())
 	}
 	// 親ディレクトリからの継承なので、ファイルだけ直しても次に config.yaml が
 	// 作り直されたとき（git pull など）に戻る。ディレクトリ側も同じ trustee で
@@ -319,7 +317,7 @@ func insecureError(path string, extra []*windows.SID, inherited bool, reason str
 	fmt.Fprintf(&db, `icacls "%s" /inheritance:r`, dir)
 	fmt.Fprintf(&db, ` /grant:r "*%s:(OI)(CI)(F)" "*%s:(OI)(CI)(F)" "*%s:(OI)(CI)(F)"`, system.String(), admins.String(), self.String())
 	return fmt.Errorf(
-		"%s が所有者以外から触れる（%s）。次で直す:\n%s\n"+
+		"%s が所有者以外から触れる（%s）。次を上から順に実行して直す:\n%s\n"+
 			"これは親ディレクトリから継承された許可なので、ディレクトリ側も締めないと"+
 			"次に config.yaml が作り直されたとき（git pull など）に戻る:\n%s",
 		path, reason, b.String(), db.String())
