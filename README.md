@@ -45,8 +45,18 @@ narikiri run sakurai-koto -- git clone https://code.ledyba.org/<owner>/<repo>.gi
 `ssh` は、人間の SSH 鍵で通ってしまわないよう止める。フォージには HTTPS の URL を使う。
 自前のサーバーなど、フォージでない宛先に手元の SSH 鍵でつなぐときは、`origin` に登録する。
 
-`gh` / `fgj` を使うときは、`--repo` と `--host` を渡す。
-リポジトリの外では、認証を塞いだことを警告として標準エラー出力に出す。
+`gh` / `fgj` は、コマンド自身に渡した `-R` / `--repo` から宛先を読む。
+
+```bash
+narikiri run sakurai-koto -- fgj issue list -R code.ledyba.org/<owner>/<repo>
+narikiri run sakurai-koto -- gh issue list -R <owner>/<repo>
+```
+
+`gh` でホストを省くと `github.com` と見なす。`fgj` では、`-R` に書くか `--hostname` で渡す。
+どちらも無いときと、スクリプトの中で `gh` / `fgj` を呼ぶときは、`narikiri run` に `--repo` と `--host` を渡す。
+`origin` があるリポジトリの中では、`-R` を書いても `origin` で決める。
+
+リポジトリの外で宛先を読み取れなければ、認証を塞いだことを警告として標準エラー出力に出す。
 
 `origin` が無くほかの remote だけがあるリポジトリでは、どれが宛先か決められないので止まる。
 `--repo` と `--host` を渡せば実行できる。
@@ -56,7 +66,7 @@ narikiri run sakurai-koto -- git clone https://code.ledyba.org/<owner>/<repo>.gi
 空けておくと `gh` / `fgj` が自分の設定ファイルにある人間のトークンを使い、
 bot のつもりの操作が人間の名義で残ってしまうため。
 
-宛先なしのときと、フォージ無しのリポジトリでは `gh` / `fgj` が、GitHub のリポジトリの中では `fgj` が、認証エラーになる。
+宛先を読み取れないときと、フォージ無しのリポジトリでは `gh` / `fgj` が、GitHub のリポジトリの中では `fgj` が、認証エラーになる。
 宛先を `--repo` と `--host` で渡せば、その宛先のトークンで実行できる。
 
 bot のトークンを別のホストへ送らないよう、`fgj` の `--hostname`、`-R HOST/OWNER/REPO`、`fgj api` に渡した URL の
