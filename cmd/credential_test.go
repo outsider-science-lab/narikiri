@@ -22,7 +22,17 @@ import (
 // credential.helper には os.Executable のパスが入るので、テストの中の git はこれを呼ぶ。
 const asNarikiri = "NARIKIRI_TEST_AS_NARIKIRI"
 
+// testPrograms は、テストのバイナリが、最初の引数の名前で起動されたときに動かすプログラム。
+// asNarikiri は、narikiri が起動するコマンドにも引き継がれるので、それより先に見る。
+var testPrograms = map[string]func(args []string){}
+
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 {
+		if program, ok := testPrograms[os.Args[1]]; ok {
+			program(os.Args[2:])
+			os.Exit(0)
+		}
+	}
 	if os.Getenv(asNarikiri) != "" {
 		Execute()
 		os.Exit(0)

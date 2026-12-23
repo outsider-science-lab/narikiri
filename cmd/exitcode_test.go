@@ -95,6 +95,22 @@ func TestRunExitCode(t *testing.T) {
 	}
 }
 
+func init() {
+	testPrograms["test-exec"] = func(args []string) {
+		os.Exit(exitCode(runCmd, execCommand(args[0], args, os.Environ())))
+	}
+}
+
+// 126 は、起動の失敗だけに付く。付けるのは execCommand で、呼ぶ側は、起動した後の失敗と見分けられない。
+func TestExecCommandCannotRun(t *testing.T) {
+	bad := writeExecutable(t, t.TempDir(), "bad.exe")
+	c := exec.CommandContext(t.Context(), os.Args[0], "test-exec", bad)
+	out, err := c.CombinedOutput()
+	if got := c.ProcessState.ExitCode(); got != exitCannotRun {
+		t.Errorf("終了コード = %d, want %d（%v）\n%s", got, exitCannotRun, err, out)
+	}
+}
+
 // カレントディレクトリの実行ファイル（exec.ErrDot）は、見つかったが起動しないので 126。
 func TestRunExitCodeCurrentDirectory(t *testing.T) {
 	writeRunConfig(t)
