@@ -175,9 +175,11 @@ push とマージは、どちらのフォージでも同じ権限なので、App
 | したいこと | Forgejo（Settings → Branches） | GitHub（Settings → Rules） |
 |---|---|---|
 | 人間が承認した PR だけを、bot がマージできる | `main` への push を禁じ、必要な承認を 1 件以上にし、承認の許可リストに人間だけを入れる | マージの前に PR と、Code Owners の承認を求める。`CODEOWNERS` で、`*` の持ち主を人間にする |
-| 人間だけがマージできる | マージの許可リストに人間だけを入れる | `main` を更新できるのを、Bypass list に入れた人間だけにする |
+| 人間だけがマージできる | マージの許可リストに人間だけを入れる | 「Restrict updates」を有効にし、Bypass list に、人間だけのチームか、Repository admin のロールを入れる |
 
+- GitHub の Rules は、無料のプランでは公開リポジトリでしか使えない。非公開リポジトリでは、Pro・Team・Enterprise Cloud のどれかが要る
+- GitHub の Bypass list には、人間を個人では入れられない。個人のリポジトリにはチームが無いので、ロールで入れる
 - 必要な承認の数だけを決めると、bot どうしの Approve で足りてしまうことがある。承認できる人も人間に絞る
 - bot は PR のブランチに push できる。承認の後に足されたコミットがそのままマージされないように、新しいコミットで古い承認を取り消す設定も有効にする
-  （GitHub は「Dismiss stale pull request approvals when new commits are pushed」、Forgejo のブランチ保護の API では `dismiss_stale_approvals`）
+  （GitHub は「Dismiss stale pull request approvals when new commits are pushed」、Forgejo は「Dismiss stale approvals」）
 - GitHub では、App を Bypass list に入れない
