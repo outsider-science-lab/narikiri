@@ -340,31 +340,30 @@ narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
 ### Forgejo bot用アカウント
 
 Forgejo には GitHub App に相当する仕組みが無いので、bot は普通のユーザーアカウント + PAT になる。
-`setup` は admin API でアカウントを作り、sudo で bot 名義の token を発行する。
+`setup` は admin API でアカウントを用意し、bot 名義の token を発行する。
 
 #### アカウント作成
 
-`setup` は Forgejo に対して毎回2つの操作をする。それぞれ要る認証情報が違う。
-
-- **bot アカウントの作成**（まだ無いときだけ）には `write:admin` スコープの token が要る。
-  日常使いの `fgj` の token にそれを持たせずに済むよう、`NARIKIRI_ADMIN_TOKEN` から読む。
-  設定されていなければ `fgj auth login` 済みの `~/.config/fgj/config.yaml` から読む。
-  アカウントが既にあるときは、確認だけで作成は呼ばないので `write:admin` の無い
-  `fgj` の token でも動く。
-- **bot 名義の token 発行**は毎回行われ、admin の token では通らず実パスワードでの Basic 認証
-  が要る。ログイン名は `NARIKIRI_ADMIN_LOGIN`（省略時は `~/.config/fgj/config.yaml` の
-  `user`）から読む。パスワードは `NARIKIRI_ADMIN_PASSWORD` があればそれを使い、無ければ
-  対話的な端末でその場でエコー無しに入力を求める。
+サイトの管理者の、`write:admin` と `read:user` スコープの token が要る。
+日常使いの `fgj` の token にそれを持たせずに済むよう、`NARIKIRI_ADMIN_TOKEN` から読む。
+設定されていなければ `fgj auth login` 済みの `~/.config/fgj/config.yaml` から読む。管理者のパスワードは要らない。
 
 ```bash
-# アカウント作成に要る（既にあれば無くても動く）
 read -rs NARIKIRI_ADMIN_TOKEN && export NARIKIRI_ADMIN_TOKEN
-# token の発行に毎回要る
-read -rs NARIKIRI_ADMIN_PASSWORD && export NARIKIRI_ADMIN_PASSWORD
 narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
 unset NARIKIRI_ADMIN_TOKEN
-unset NARIKIRI_ADMIN_PASSWORD
 ```
+
+`setup` は、次の順に行う。
+
+1. アカウントが無ければ、ランダムなパスワードで作る
+2. bot の token を発行し、設定ファイルに書く
+3. 設定ファイルにあった前の token を消す。ほかの token（別の PC で発行したものなど）は残す
+
+- Forgejo は v16 以降が要る。それより古いと、管理者の token で bot の token を発行する API が無い
+- アイコンの設定などで bot としてログインするときは、`--show-password` を付ける。**bot のパスワードをランダムな値に変えて**
+  端末に出し、Enter を押すと画面から消える。付けなければ、今あるアカウントのパスワードは変えない
+- 人間のアカウントを触らないように、管理者のアカウントと、登録されているアドレスが `--email` と違うアカウントは拒む
 
 **Forgejo はコミットの作者リンクをメールアドレスで判定する。** `--email` に渡した
 アドレスがそのまま `GIT_AUTHOR_EMAIL` になるので、bot アカウントに登録するアドレスと

@@ -1,10 +1,12 @@
 package cmd
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -28,6 +30,7 @@ var (
 	setupName       string
 	setupEmail      string
 	setupFullName   string
+	setupShowPass   bool
 )
 
 var setupCmd = &cobra.Command{
@@ -43,8 +46,12 @@ config.yaml に書く。インストール先の選択はしない（実行時�
 App を新しい org に入れても設定を触らずに動く）。
 
 Forgejo では bot 用のユーザーアカウントを admin API で作り、その名義の
-personal access token を発行して保存する。トークン発行には admin の実パスワードが要る。
-NARIKIRI_ADMIN_PASSWORD を設定するか、対話的な端末ならその場でエコー無しに入力する。`,
+personal access token を発行して保存する。write:admin と read:user スコープの token が要る
+（NARIKIRI_ADMIN_TOKEN か、fgj auth login で保存したもの）。やり直すと新しい token を発行し、
+設定にあった前の token を消す。
+
+アイコンの設定などで bot としてログインするなら、--show-password を付ける。bot のパスワードを
+ランダムな値に変えて、端末に一時的に表示する。付けなければ、今あるアカウントのパスワードは変えない。`,
 	Example: `  narikiri setup sakurai-koto --name "sakurai-koto[bot]" --email "123456789+sakurai-koto[bot]@users.noreply.github.com"
   narikiri setup sakurai-koto --host github.com --app-id 1234567 --private-key ~/koto.pem
   narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com`,
@@ -69,13 +76,35 @@ NARIKIRI_ADMIN_PASSWORD を設定するか、対話的な端末ならその場�
 		if touchedForge && setupName != "" {
 			return fmt.Errorf("--name は --host と一緒には使えない（フォージ上の名義は login / slug から決まる）")
 		}
+		if setupShowPass {
+			if !touchedForge || flagHost == "github.com" {
+				return fmt.Errorf("--show-password は、Forgejo の --host と一緒に使う")
+			}
+			// ファイルやログに残さない。発行した後では遅いので、先に確かめる。
+			if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
+				return fmt.Errorf("--show-password は、対話的な端末で実行する")
+			}
+			restore, err := enableEscapes(os.Stdout)
+			if err != nil {
+				return fmt.Errorf("この端末では、表示したパスワードを消せない: %w", err)
+			}
+			defer restore()
+		}
+		var botPassword string
+		defer func() {
+			// 途中で失敗しても、パスワードを変えた後なら出す。
+			if setupShowPass && botPassword != "" {
+				showPassword(os.Stdin, cmd.OutOrStdout(), botLogin(c), botPassword)
+			}
+		}()
+		var revokeOld func()
 		switch {
 		case flagHost == "":
 			err = setupFallback(c, setupName, setupEmail)
 		case flagHost == "github.com":
 			err = setupGitHub(cmd, c)
 		default:
-			err = setupForgejo(cmd, c)
+			botPassword, revokeOld, err = setupForgejo(cmd, c)
 		}
 		if err != nil {
 			return err
@@ -83,6 +112,9 @@ NARIKIRI_ADMIN_PASSWORD を設定するか、対話的な端末ならその場�
 
 		if err := cfg.Save(configPath); err != nil {
 			return err
+		}
+		if revokeOld != nil {
+			revokeOld()
 		}
 		if touchedForge {
 			// fallback_identity だけの変更は forge のトークンに影響しないので、
@@ -178,18 +210,32 @@ func fetchBotUserID(ctx context.Context, cl *github.Client, slug string) (int64,
 	return bot.GetID(), nil
 }
 
-func setupForgejo(cmd *cobra.Command, c *config.Character) error {
-	login := setupLogin
-	if login == "" {
-		login = c.Name
+// botLogin は、setup が使う Forgejo のアカウント名を返す。
+func botLogin(c *config.Character) string {
+	if setupLogin != "" {
+		return setupLogin
 	}
+	return c.Name
+}
+
+// setupForgejo は bot アカウントを用意し、token を発行して c に入れる。
+//
+// token は、admin の token だけで使える admin API で扱う（forgejoTokens）。
+//
+// password は、アカウントを作ったか、--show-password でパスワードを変えたときの、新しいパスワード。
+// その後で失敗したときも返す。変えていなければ空。
+//
+// revokeOld は、c に入っていた前の token を消す。新しい token を設定ファイルに書いた後で呼ぶ。
+// 先に消すと、書けなかったときに使える token が無くなる。前の token が無ければ nil。
+func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, revokeOld func(), err error) {
+	login := botLogin(c)
 	if setupEmail == "" {
-		return fmt.Errorf("--email が要る（Forgejo はコミットの作者リンクをメールアドレスで判定するので、bot アカウントに登録するアドレスを決める必要がある）")
+		return "", nil, fmt.Errorf("--email が要る（Forgejo はコミットの作者リンクをメールアドレスで判定するので、bot アカウントに登録するアドレスを決める必要がある）")
 	}
 
 	adminToken, err := humanToken(flagHost)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	base := apiScheme(flagHost) + "://" + flagHost
 	admin, err := forgejo.NewClient(base, forgejo.SetToken(adminToken))
@@ -197,79 +243,84 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 		// NewClient は生成時にバージョン確認で GET /version を叩く。token が無効だと
 		// Forgejo は 401 のメッセージに token をそのまま含めて返す（https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので、
 		// SDK の生メッセージは出さない。
-		return fmt.Errorf("Forgejo に接続できないか、%s の token が無効", adminTokenEnv)
+		return "", nil, fmt.Errorf("Forgejo に接続できないか、%s の token が無効", adminTokenEnv)
 	}
 
 	out := cmd.OutOrStdout()
-	user, _, err := admin.GetUserInfo(login)
+	newPassword, err := randomPassword()
 	if err != nil {
-		// パスワードは使わない（認証は下で作る token で行う）が、
-		// アカウント作成には要るのでランダム値を渡して捨てる。
-		password, perr := randomPassword()
-		if perr != nil {
-			return perr
-		}
-		mustChange := false
+		return "", nil, err
+	}
+	mustChange := false
+	user, resp, err := admin.GetUserInfo(login)
+	if err != nil && (resp == nil || resp.StatusCode != http.StatusNotFound) {
+		// 401 のメッセージには token が含まれるので、SDK の生メッセージは出さない。
+		return "", nil, fmt.Errorf("%s のアカウントがあるかを調べられない（%s に write:admin と read:user スコープの token を入れる）", login, adminTokenEnv)
+	}
+	if err != nil {
 		fullName := setupFullName
 		if fullName == "" {
 			fullName = login
 		}
-		user, resp, err := admin.AdminCreateUser(forgejo.CreateUserOption{
+		user, resp, err = admin.AdminCreateUser(forgejo.CreateUserOption{
 			Username:           login,
 			FullName:           fullName,
 			Email:              setupEmail,
-			Password:           password,
+			Password:           newPassword,
 			MustChangePassword: &mustChange,
 		})
 		if err != nil {
 			// 401 のエラーメッセージには送った token がそのまま含まれる（https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので、
 			// SDK の生メッセージは出さない。
 			if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-				return fmt.Errorf("bot アカウントを作れない（%s の token が無効）", adminTokenEnv)
+				return "", nil, fmt.Errorf("bot アカウントを作れない（%s の token が無効）", adminTokenEnv)
 			}
-			return fmt.Errorf("bot アカウントを作れない（%s に write:admin スコープの token を入れる）: %w", adminTokenEnv, err)
+			return "", nil, fmt.Errorf("bot アカウントを作れない（%s に write:admin スコープの token を入れる）: %w", adminTokenEnv, err)
 		}
+		password = newPassword
 		fmt.Fprintf(out, "bot アカウントを作ったでケロ🐸: %s (id=%d)\n", user.UserName, user.ID)
 	} else {
 		fmt.Fprintf(out, "bot アカウントは既にあるでケロ🐸: %s (id=%d)\n", user.UserName, user.ID)
-	}
-
-	// admin が sudo で bot 名義の token を発行する。
-	// トークン発行 API は実パスワードでの Basic 認証しか受け付けない（上のコメント参照）ので、
-	// token 認証ではなく Basic 認証 + sudo にする。
-	adminLogin, err := humanLogin(flagHost)
-	if err != nil {
-		return err
-	}
-	adminPassword, err := humanPassword()
-	if err != nil {
-		return err
-	}
-	asBot, err := forgejo.NewClient(base, forgejo.SetBasicAuth(adminLogin, adminPassword), forgejo.SetSudo(login))
-	if err != nil {
-		// NewClient のバージョン確認の GET /version にも Basic 認証ヘッダーが付く。
-		// パスワードが違うと Forgejo は 401 のメッセージに入力値をそのまま含めて返す
-		// （https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので、SDK の生メッセージは出さない。上の admin クライアントが同じ
-		// base で既に通っているので、ここで失敗するのは認証が原因。
-		return fmt.Errorf("token を発行できない（%s か %s が間違っている可能性がある）", adminLoginEnv, adminPasswordEnv)
-	}
-	token, resp, err := asBot.CreateAccessToken(login, forgejo.CreateAccessTokenOption{
-		Name: "narikiri",
-		Scopes: []forgejo.AccessTokenScope{
-			forgejo.AccessTokenScopeRepositoryWrite,
-			forgejo.AccessTokenScopeIssueWrite,
-			forgejo.AccessTokenScopeUserRead,
-		},
-	})
-	if err != nil {
-		// 401 のエラーメッセージには Basic 認証へ渡したパスワードがそのまま
-		// 含まれる（https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので、SDK の生メッセージは出さない。
-		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-			return fmt.Errorf("token を発行できない（%s か %s が間違っている可能性がある）", adminLoginEnv, adminPasswordEnv)
+		// --login の間違いで、人間の token を作ったり、パスワードを変えたりしない。
+		if user.IsAdmin {
+			return "", nil, fmt.Errorf("%s は管理者のアカウントなので、bot として使えない", login)
 		}
-		return fmt.Errorf("token を発行できない: %w", err)
+		if !strings.EqualFold(user.Email, setupEmail) {
+			return "", nil, fmt.Errorf("%s に登録されているアドレスは %s で、--email と違う。別人のアカウントでなければ、--email に登録されているアドレスを渡す", login, user.Email)
+		}
+		if setupShowPass {
+			resp, err := admin.AdminEditUser(login, forgejo.EditUserOption{
+				SourceID:           user.SourceID,
+				LoginName:          user.LoginName,
+				Password:           newPassword,
+				MustChangePassword: &mustChange,
+			})
+			if err != nil {
+				if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+					return "", nil, fmt.Errorf("bot のパスワードを変えられない（%s の token が無効）", adminTokenEnv)
+				}
+				return "", nil, fmt.Errorf("bot のパスワードを変えられない（%s に write:admin スコープの token を入れる）: %w", adminTokenEnv, err)
+			}
+			password = newPassword
+			fmt.Fprintln(out, "bot のパスワードを新しくしたでケロ🐸")
+		}
 	}
 
+	tokens := &forgejoTokens{base: base, adminToken: adminToken, login: login}
+	token, err := tokens.create()
+	if err != nil {
+		return password, nil, fmt.Errorf("token を発行できない: %w", err)
+	}
+
+	if old := c.Forges[flagHost]; old != nil && old.Token != "" {
+		revokeOld = func() {
+			if old.Login != login {
+				fmt.Fprintf(out, "前の token は %s のアカウントに残っている。要らなければ、そのアカウントにログインして消す\n", old.Login)
+				return
+			}
+			revokeForgejoToken(out, tokens, old.Token)
+		}
+	}
 	if c.Forges == nil {
 		c.Forges = map[string]*config.Forge{}
 	}
@@ -286,24 +337,56 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) error {
 
 	fmt.Fprintln(out, "token を発行したでケロ🐸")
 	fmt.Fprintf(out, "\n%s を対象リポジトリの collaborator に追加しないと PR を作れないかもしれないでケロ🐸\n", login)
-	return nil
+	return password, revokeOld, nil
+}
+
+// revokeForgejoToken は、login の token のうち、値が token のものを消す。
+//
+// 新しい token はもう使えるので、消せなくても setup は失敗にせず、手で消すように知らせる。
+// ほかの token には触らない。別の PC の設定で使っているかもしれない。
+func revokeForgejoToken(out io.Writer, api *forgejoTokens, token string) {
+	tokens, err := api.list()
+	if err != nil {
+		fmt.Fprintf(out, "前の token を消せない（%s の token の一覧を取れない）。Forgejo に残っているので、手で消す: %v\n", api.login, err)
+		return
+	}
+	for _, t := range tokens {
+		// 一覧に値は載らない。見分けられるのは末尾 8 文字だけ。
+		if t.TokenLastEight == "" || !strings.HasSuffix(token, t.TokenLastEight) {
+			continue
+		}
+		if err := api.delete(t.ID); err != nil {
+			fmt.Fprintf(out, "前の token を消せない。Forgejo に残っているので、手で消す: %s の %s (id=%d): %v\n", api.login, t.Name, t.ID, err)
+			return
+		}
+		fmt.Fprintf(out, "前の token を消したでケロ🐸: %s (id=%d)\n", t.Name, t.ID)
+		return
+	}
+	fmt.Fprintf(out, "前の token は %s の token の一覧に見つからないので、何も消していない\n", api.login)
+}
+
+// showPassword は、bot のパスワードを端末の代替画面に出し、Enter で消す。スクロールバックに残さない。
+func showPassword(in io.Reader, out io.Writer, login, password string) {
+	fmt.Fprintf(out, "\x1b[?1049h\x1b[H%s のパスワード（次に --show-password を付けて setup を実行すると変わる）:\n\n%s\n\nEnter を押すと消える", login, password)
+	_, _ = bufio.NewReader(in).ReadString('\n')
+	fmt.Fprint(out, "\x1b[2J\x1b[?1049l")
 }
 
 // adminTokenEnv は setup 専用の admin token を渡す環境変数。
 //
-// bot アカウントの作成には write:admin スコープが要るが、日常使いの fgj の token に
+// bot アカウントの作成とパスワードの変更には write:admin スコープが要るが、日常使いの fgj の token に
 // それを持たせたくない。コマンドライン引数にすると ps とシェル履歴に残るので、
 // 環境変数で受け取る。
 const adminTokenEnv = "NARIKIRI_ADMIN_TOKEN"
 
 // humanToken は、setup を実行している人間自身の token を取る。
-// bot アカウントの作成には admin 権限が要るので、bot 自身の token では行えない。
+// bot アカウントの用意には admin 権限が要るので、bot 自身の token では行えない。
 func humanToken(host string) (string, error) {
 	if token := strings.TrimSpace(os.Getenv(adminTokenEnv)); token != "" {
 		return token, nil
 	}
 
-	_, token, _, err := loadFgjHost(host)
+	token, _, err := loadFgjHost(host)
 	if err != nil {
 		return "", fmt.Errorf("%s の token が要る（`fgj auth login --hostname %s`）: %w", host, host, err)
 	}
@@ -313,94 +396,37 @@ func humanToken(host string) (string, error) {
 	return "", fmt.Errorf("%s の token が fgj の設定に無い（`fgj auth login --hostname %s`、または %s に write:admin スコープの token を入れる）", host, host, adminTokenEnv)
 }
 
-// adminPasswordEnv は、bot 名義のトークン発行専用に admin の実パスワードを渡す環境変数。
-//
-// Forgejo は v11.0.4 (https://codeberg.org/forgejo/forgejo/issues/9070) で POST /users/{name}/tokens の認証を強化し、
-// 実パスワードでの Basic 認証以外（既存の個人アクセストークンなど）を拒否するようになった。
-// write:admin スコープの token をどれだけ強くしてもこの呼び出しだけは通らないため、
-// ここだけ admin の実パスワードが要る。
-const adminPasswordEnv = "NARIKIRI_ADMIN_PASSWORD"
-
-// adminLoginEnv は、上の実パスワードと対にする admin のログイン名を渡す環境変数。
-// 省略時は fgj の設定ファイルの user フィールドを使う。
-const adminLoginEnv = "NARIKIRI_ADMIN_LOGIN"
-
-// humanLogin は、bot 名義の token を Basic 認証で発行するために要る、
-// setup を実行している人間自身のログイン名を取る。
-func humanLogin(host string) (string, error) {
-	if login := strings.TrimSpace(os.Getenv(adminLoginEnv)); login != "" {
-		return login, nil
-	}
-
-	user, _, _, err := loadFgjHost(host)
-	if err != nil {
-		return "", fmt.Errorf("%s の admin ログイン名が要る（%s、または `fgj auth login --hostname %s`）: %w", host, adminLoginEnv, host, err)
-	}
-	if user != "" {
-		return user, nil
-	}
-	return "", fmt.Errorf("%s の admin ログイン名が fgj の設定に無い（%s、または `fgj auth login --hostname %s`）", host, adminLoginEnv, host)
-}
-
-// humanPassword は、bot 名義の token を発行する Basic 認証に要る admin の実パスワードを取る。
-// 保存はせず、この呼び出しの間だけ使う。環境変数が無ければ、端末が対話的なときだけ
-// エコー無しでその場で入力を求める（パイプ実行など非対話的なときは promptPassword が
-// term.IsTerminal で弾く）。
-func humanPassword() (string, error) {
-	if password := os.Getenv(adminPasswordEnv); password != "" {
-		return password, nil
-	}
-	return promptPassword()
-}
-
-func promptPassword() (string, error) {
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return "", fmt.Errorf("token 発行には admin の実パスワードが要る（%s、または対話的に入力できる端末で実行する）", adminPasswordEnv)
-	}
-	fmt.Fprint(os.Stderr, "admin の実パスワード（bot 名義の token 発行にのみ使い、保存しない）: ")
-	password, err := term.ReadPassword(int(os.Stdin.Fd()))
-	fmt.Fprintln(os.Stderr)
-	if err != nil {
-		return "", fmt.Errorf("パスワードを読めない: %w", err)
-	}
-	if len(password) == 0 {
-		return "", fmt.Errorf("token 発行には admin の実パスワードが要る（%s）", adminPasswordEnv)
-	}
-	return string(password), nil
-}
-
 // loadFgjHost は fgj の設定ファイル（~/.config/fgj/config.yaml）から、
-// 指定したホストの user / token / api_protocol フィールドを読む。ホストが無ければ空文字を返す。
+// 指定したホストの token / api_protocol フィールドを読む。ホストが無ければ空文字を返す。
 //
-// hosts.<host>.user / .token / .api_protocol は fgj 自身の README が公式に説明している
+// hosts.<host>.token / .api_protocol は fgj 自身の README が公式に説明している
 // フォーマット（https://codeberg.org/romaintb/fgj#configuration）。
-func loadFgjHost(host string) (user, token, protocol string, err error) {
+func loadFgjHost(host string) (token, protocol string, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 	buf, err := os.ReadFile(filepath.Join(home, ".config", "fgj", "config.yaml"))
 	if err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 	var cfg struct {
 		Hosts map[string]struct {
-			User        string `yaml:"user"`
 			Token       string `yaml:"token"`
 			APIProtocol string `yaml:"api_protocol"`
 		} `yaml:"hosts"`
 	}
 	if err := yaml.Unmarshal(buf, &cfg); err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 	h := cfg.Hosts[host]
-	return h.User, h.Token, h.APIProtocol, nil
+	return h.Token, h.APIProtocol, nil
 }
 
 // apiScheme は fgj の config.yaml に保存された api_protocol からホストの scheme を決める。
 // 未設定・config 未読み込みなら forgejo-sdk 従来どおり https にフォールバックする。
 func apiScheme(host string) string {
-	_, _, protocol, err := loadFgjHost(host)
+	_, protocol, err := loadFgjHost(host)
 	if err != nil || protocol == "" {
 		return "https"
 	}
@@ -423,5 +449,6 @@ func init() {
 	setupCmd.Flags().StringVar(&setupName, "name", "", "コミットの author 名（--host 省略時の fallback_identity 用）")
 	setupCmd.Flags().StringVar(&setupEmail, "email", "", "コミットの author メールアドレス（--host 省略時は fallback_identity 用、Forgejo では bot アカウントの登録アドレス）")
 	setupCmd.Flags().StringVar(&setupFullName, "full-name", "", "Forgejo の bot アカウントの表示名（既定: login）")
+	setupCmd.Flags().BoolVar(&setupShowPass, "show-password", false, "Forgejo の bot の新しいパスワードを、端末に一時的に表示する")
 	rootCmd.AddCommand(setupCmd)
 }
