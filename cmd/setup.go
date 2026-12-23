@@ -88,6 +88,9 @@ NARIKIRI_ADMIN_PASSWORD を設定するか、対話的な端末ならその場�
 		if err := cfg.Save(configPath); err != nil {
 			return err
 		}
+		if revokeOld != nil {
+			revokeOld()
+		}
 		if touchedForge {
 			// fallback_identity だけの変更は forge のトークンに影響しないので、
 			// forge を触ったときだけ古いトークンを捨てる。
@@ -100,9 +103,6 @@ NARIKIRI_ADMIN_PASSWORD を設定するか、対話的な端末ならその場�
 			}
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "%s を書いたでケロ🐸\n", configPath)
-		if revokeOld != nil {
-			revokeOld()
-		}
 		return nil
 	},
 }
@@ -283,7 +283,11 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (revokeOld func(), er
 	}
 
 	if old := c.Forges[flagHost]; old != nil && old.Token != "" {
-		revokeOld = func() { revokeForgejoToken(out, asBot, login, old.Token) }
+		revokeOld = func() {
+			// --login を変えてやり直したときは、前の token は別のアカウントにある。
+			asBot.SetSudo(old.Login)
+			revokeForgejoToken(out, asBot, old.Login, old.Token)
+		}
 	}
 	if c.Forges == nil {
 		c.Forges = map[string]*config.Forge{}

@@ -401,14 +401,16 @@ func TestSetupForgejoReissue(t *testing.T) {
 	tests := []struct {
 		testName     string
 		configured   string // 設定ファイルにある token
+		oldLogin     string // その token のアカウント
 		deleteStatus int
 		wantDeleted  []string
 		wantOutput   string
 	}{
-		{"設定にある token を消す", oldToken, http.StatusNoContent, []string{"/api/v1/users/koto/tokens/1"}, "前の token を消した"},
-		{"設定に無ければ、何も消さない", "", http.StatusNoContent, nil, "token を発行した"},
-		{"設定の token がフォージに無ければ、何も消さない", "0000000000000000000000000000000099999999", http.StatusNoContent, nil, "見つからない"},
-		{"消せなくても、新しい token は残る", oldToken, http.StatusInternalServerError, []string{"/api/v1/users/koto/tokens/1"}, "前の token を消せない"},
+		{"設定にある token を消す", oldToken, "koto", http.StatusNoContent, []string{"/api/v1/users/koto/tokens/1"}, "前の token を消した"},
+		{"--login を変えたら、前のアカウントから消す", oldToken, "old-koto", http.StatusNoContent, []string{"/api/v1/users/old-koto/tokens/1"}, "前の token を消した"},
+		{"設定に無ければ、何も消さない", "", "", http.StatusNoContent, nil, "token を発行した"},
+		{"設定の token がフォージに無ければ、何も消さない", "0000000000000000000000000000000099999999", "koto", http.StatusNoContent, nil, "見つからない"},
+		{"消せなくても、新しい token は残る", oldToken, "koto", http.StatusInternalServerError, []string{"/api/v1/users/koto/tokens/1"}, "前の token を消せない"},
 	}
 
 	for _, tt := range tests {
@@ -433,13 +435,14 @@ func TestSetupForgejoReissue(t *testing.T) {
 			var deleted []string
 			setupForgejoTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
 				const tokensPath = "/api/v1/users/koto/tokens"
+				oldPath := "/api/v1/users/" + tt.oldLogin + "/tokens"
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/version":
 					_, _ = w.Write([]byte(`{"version":"17.0.4"}`))
 				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/koto":
 					_, _ = w.Write([]byte(`{"id":1,"login":"koto"}`))
-				case r.Method == http.MethodGet && r.URL.Path == tokensPath:
+				case r.Method == http.MethodGet && r.URL.Path == oldPath && r.Header.Get("Sudo") == tt.oldLogin:
 					_ = json.NewEncoder(w).Encode(tokens)
 				case r.Method == http.MethodPost && r.URL.Path == tokensPath:
 					var req struct {
@@ -458,7 +461,7 @@ func TestSetupForgejoReissue(t *testing.T) {
 					tok.Sha1 = newToken
 					w.WriteHeader(http.StatusCreated)
 					_ = json.NewEncoder(w).Encode(tok)
-				case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, tokensPath+"/"):
+				case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, oldPath+"/") && r.Header.Get("Sudo") == tt.oldLogin:
 					if got := savedToken(); got != newToken {
 						t.Errorf("消す時点で、設定の token = %q, want %q", got, newToken)
 					}
@@ -472,7 +475,7 @@ func TestSetupForgejoReissue(t *testing.T) {
 			if tt.configured != "" {
 				cfg := &config.Config{Characters: map[string]*config.Character{"koto": {
 					Name:   "koto",
-					Forges: map[string]*config.Forge{flagHost: {Kind: config.KindForgejo, Login: "koto", UserID: 1, Email: "koto@example.com", Token: tt.configured}},
+					Forges: map[string]*config.Forge{flagHost: {Kind: config.KindForgejo, Login: tt.oldLogin, UserID: 1, Email: "koto@example.com", Token: tt.configured}},
 				}}}
 				if err := cfg.Save(configPath); err != nil {
 					t.Fatal(err)
