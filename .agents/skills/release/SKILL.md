@@ -72,6 +72,14 @@ gh_push "refs/tags/$V"
 
 `git push --tags` は使わない。手元にだけある古いタグまで公開される。
 
+前に GitHub へ push してから `.github/workflows/` を変えていると、`main` の push は
+`refusing to allow a GitHub App to create or update workflow` で拒否される。bot の App に Workflows の権限が無いため。
+次のコマンドを**ユーザーに実行してもらい**、GitHub の `main` が進んだのを確かめてから、タグを bot で push する。
+
+```bash
+git push https://github.com/outsider-science-lab/narikiri.git <origin/main の commit>:refs/heads/main
+```
+
 ## 3. 結果を確かめる
 
 ```bash
@@ -86,6 +94,8 @@ gh_run release view "$V" -R "$R"
 ```
 
 - リリースは下書きで作られ、アップロードした全資産を取り直して照合できてから公開される。
-- 一時的な失敗は、GitHub の Actions の画面で「Re-run failed jobs」を選んでやり直す。途中で残った下書きは、
-  やり直しのときに消える。公開済みのタグでやり直すと、何も変えずに止まる。
+- 一時的な失敗は、GitHub の Actions の画面で「Re-run failed jobs」を選んでやり直す。bot の App には Actions の権限が
+  無いので、**ユーザーに頼む**。途中で残った下書きは、やり直しのときに消える。公開済みのタグでやり直すと、何も変えずに止まる。
+- macOS のテストが 15 分ほどで `cancelled` になり、ログも無いときは、ランナーが混んでいて始まっていないことがある。
+  実行の画面に `The job was not acquired by Runner` と出ていれば、コードの問題ではないので、上の手順でやり直す。
 - コードを直す必要があるときは、GitHub に push したタグを動かさず、次のバージョンで出す。
