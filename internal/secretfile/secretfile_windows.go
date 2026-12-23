@@ -225,7 +225,7 @@ func Check(path string) error {
 		return fmt.Errorf(
 			"%s の所有者が %s になっている（自分でも SYSTEM でも Administrators でもない）。"+
 				"パーミッションを直しても直らない。この設定はすでに他人の管理下にあった"+
-				"可能性があるので、PAT と GitHub App の秘密鍵を失効させ、"+
+				"可能性があるので、中の token と秘密鍵を失効させ、"+
 				"`narikiri setup` で作り直す",
 			path, describeSID(owner))
 	}

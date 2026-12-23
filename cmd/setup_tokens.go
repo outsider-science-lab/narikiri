@@ -21,6 +21,7 @@ import (
 // Forgejo v16 からあり、SDK には無い。
 type forgejoTokens struct {
 	base, adminToken, login string
+	source                  string // adminToken の出どころ。エラーに書く
 }
 
 func (t *forgejoTokens) create() (*forgejo.AccessToken, error) {
@@ -78,7 +79,7 @@ func (t *forgejoTokens) do(method, suffix string, in, out any) error {
 	case resp.StatusCode == http.StatusUnauthorized:
 		// 401 のメッセージには、送った token がそのまま含まれる
 		// （https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので出さない。
-		return fmt.Errorf("%s の token が無効", adminTokenEnv)
+		return fmt.Errorf("%s の token が無効", t.source)
 	case resp.StatusCode == http.StatusNotFound:
 		return errors.New("token を扱う admin API が見つからない（Forgejo v16 以降が要る）")
 	case resp.StatusCode/100 != 2:
@@ -86,7 +87,7 @@ func (t *forgejoTokens) do(method, suffix string, in, out any) error {
 			Message string `json:"message"`
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&e)
-		return fmt.Errorf("%s: %s（%s には write:admin スコープが要る）", resp.Status, e.Message, adminTokenEnv)
+		return fmt.Errorf("%s: %s（%s には write:admin スコープが要る）", resp.Status, e.Message, t.source)
 	}
 	if out == nil {
 		return nil

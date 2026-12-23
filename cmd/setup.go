@@ -46,8 +46,8 @@ config.yaml に書く。インストール先の選択はしない（実行時�
 App を新しい org に入れても設定を触らずに動く）。
 
 Forgejo では bot 用のユーザーアカウントを admin API で作り、その名義の
-personal access token を発行して保存する。write:admin と read:user スコープの token が要る
-（NARIKIRI_ADMIN_TOKEN か、fgj auth login で保存したもの）。やり直すと新しい token を発行し、
+personal access token を発行して保存する。write:admin と read:user スコープの管理者 token が要る
+（NARIKIRI_ADMIN_TOKEN か、narikiri setup token --host <host> で保存したもの）。やり直すと新しい token を発行し、
 設定にあった前の token を消す。
 
 アイコンの設定などで bot としてログインするなら、--show-password を付ける。bot のパスワードを
@@ -233,7 +233,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, rev
 		return "", nil, fmt.Errorf("--email が要る（Forgejo はコミットの作者リンクをメールアドレスで判定するので、bot アカウントに登録するアドレスを決める必要がある）")
 	}
 
-	adminToken, err := humanToken(flagHost)
+	adminToken, source, err := humanToken(flagHost)
 	if err != nil {
 		return "", nil, err
 	}
@@ -243,7 +243,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, rev
 		// NewClient は生成時にバージョン確認で GET /version を叩く。token が無効だと
 		// Forgejo は 401 のメッセージに token をそのまま含めて返す（https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので、
 		// SDK の生メッセージは出さない。
-		return "", nil, fmt.Errorf("Forgejo に接続できないか、%s の token が無効", adminTokenEnv)
+		return "", nil, fmt.Errorf("Forgejo に接続できないか、%s の token が無効", source)
 	}
 
 	out := cmd.OutOrStdout()
@@ -255,7 +255,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, rev
 	user, resp, err := admin.GetUserInfo(login)
 	if err != nil && (resp == nil || resp.StatusCode != http.StatusNotFound) {
 		// 401 のメッセージには token が含まれるので、SDK の生メッセージは出さない。
-		return "", nil, fmt.Errorf("%s のアカウントがあるかを調べられない（%s に write:admin と read:user スコープの token を入れる）", login, adminTokenEnv)
+		return "", nil, fmt.Errorf("%s のアカウントがあるかを調べられない（%s に write:admin と read:user スコープの token を入れる）", login, source)
 	}
 	if err != nil {
 		fullName := setupFullName
@@ -273,9 +273,9 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, rev
 			// 401 のエラーメッセージには送った token がそのまま含まれる（https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので、
 			// SDK の生メッセージは出さない。
 			if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-				return "", nil, fmt.Errorf("bot アカウントを作れない（%s の token が無効）", adminTokenEnv)
+				return "", nil, fmt.Errorf("bot アカウントを作れない（%s の token が無効）", source)
 			}
-			return "", nil, fmt.Errorf("bot アカウントを作れない（%s に write:admin スコープの token を入れる）: %w", adminTokenEnv, err)
+			return "", nil, fmt.Errorf("bot アカウントを作れない（%s に write:admin スコープの token を入れる）: %w", source, err)
 		}
 		password = newPassword
 		fmt.Fprintf(out, "bot アカウントを作ったでケロ🐸: %s (id=%d)\n", user.UserName, user.ID)
@@ -297,16 +297,16 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, rev
 			})
 			if err != nil {
 				if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-					return "", nil, fmt.Errorf("bot のパスワードを変えられない（%s の token が無効）", adminTokenEnv)
+					return "", nil, fmt.Errorf("bot のパスワードを変えられない（%s の token が無効）", source)
 				}
-				return "", nil, fmt.Errorf("bot のパスワードを変えられない（%s に write:admin スコープの token を入れる）: %w", adminTokenEnv, err)
+				return "", nil, fmt.Errorf("bot のパスワードを変えられない（%s に write:admin スコープの token を入れる）: %w", source, err)
 			}
 			password = newPassword
 			fmt.Fprintln(out, "bot のパスワードを新しくしたでケロ🐸")
 		}
 	}
 
-	tokens := &forgejoTokens{base: base, adminToken: adminToken, login: login}
+	tokens := &forgejoTokens{base: base, adminToken: adminToken, source: source, login: login}
 	token, err := tokens.create()
 	if err != nil {
 		return password, nil, fmt.Errorf("token を発行できない: %w", err)
@@ -379,58 +379,59 @@ func showPassword(in io.Reader, out io.Writer, login, password string) {
 // 環境変数で受け取る。
 const adminTokenEnv = "NARIKIRI_ADMIN_TOKEN"
 
-// humanToken は、setup を実行している人間自身の token を取る。
+// humanToken は、setup を実行している人間の admin token と、その出どころを返す。
 // bot アカウントの用意には admin 権限が要るので、bot 自身の token では行えない。
-func humanToken(host string) (string, error) {
-	if token := strings.TrimSpace(os.Getenv(adminTokenEnv)); token != "" {
-		return token, nil
-	}
-
-	token, _, err := loadFgjHost(host)
-	if err != nil {
-		return "", fmt.Errorf("%s の token が要る（`fgj auth login --hostname %s`）: %w", host, host, err)
-	}
-	if token != "" {
-		return token, nil
-	}
-	return "", fmt.Errorf("%s の token が fgj の設定に無い（`fgj auth login --hostname %s`、または %s に write:admin スコープの token を入れる）", host, host, adminTokenEnv)
-}
-
-// loadFgjHost は fgj の設定ファイル（~/.config/fgj/config.yaml）から、
-// 指定したホストの token / api_protocol フィールドを読む。ホストが無ければ空文字を返す。
 //
-// hosts.<host>.token / .api_protocol は fgj 自身の README が公式に説明している
-// フォーマット（https://codeberg.org/romaintb/fgj#configuration）。
-func loadFgjHost(host string) (token, protocol string, err error) {
-	home, err := os.UserHomeDir()
+// source は、token が使えなかったときに、直す場所をエラーに書くためのもの。
+//
+// fgj の設定にある token は使わない。使えるようにすると、日常使いの token に admin 権限を足すことになり、
+// narikiri を付け忘れた fgj までその権限で動く（https://code.ledyba.org/outsider-science-lab/narikiri/issues/14）。
+func humanToken(host string) (token, source string, err error) {
+	if token := strings.TrimSpace(os.Getenv(adminTokenEnv)); token != "" {
+		return token, adminTokenEnv, nil
+	}
+
+	path, err := config.AdminPath(configPath)
 	if err != nil {
 		return "", "", err
+	}
+	token, err = config.LoadAdminToken(path, host)
+	if err != nil {
+		return "", "", err
+	}
+	if token == "" {
+		return "", "", fmt.Errorf("%s の管理者の token が無い（`narikiri setup token --host %s` で保存するか、%s に入れる）", host, host, adminTokenEnv)
+	}
+	return token, path, nil
+}
+
+// apiScheme は fgj の設定ファイル（~/.config/fgj/config.yaml）の api_protocol からホストの scheme を決める。
+// 未設定・config 未読み込みなら forgejo-sdk 従来どおり https にフォールバックする。
+//
+// hosts.<host>.api_protocol は fgj 自身の README が公式に説明している
+// フォーマット（https://codeberg.org/romaintb/fgj#configuration）。
+func apiScheme(host string) string {
+	const fallback = "https"
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fallback
 	}
 	buf, err := os.ReadFile(filepath.Join(home, ".config", "fgj", "config.yaml"))
 	if err != nil {
-		return "", "", err
+		return fallback
 	}
 	var cfg struct {
 		Hosts map[string]struct {
-			Token       string `yaml:"token"`
 			APIProtocol string `yaml:"api_protocol"`
 		} `yaml:"hosts"`
 	}
 	if err := yaml.Unmarshal(buf, &cfg); err != nil {
-		return "", "", err
+		return fallback
 	}
-	h := cfg.Hosts[host]
-	return h.Token, h.APIProtocol, nil
-}
-
-// apiScheme は fgj の config.yaml に保存された api_protocol からホストの scheme を決める。
-// 未設定・config 未読み込みなら forgejo-sdk 従来どおり https にフォールバックする。
-func apiScheme(host string) string {
-	_, protocol, err := loadFgjHost(host)
-	if err != nil || protocol == "" {
-		return "https"
+	if protocol := cfg.Hosts[host].APIProtocol; protocol != "" {
+		return protocol
 	}
-	return protocol
+	return fallback
 }
 
 func randomPassword() (string, error) {

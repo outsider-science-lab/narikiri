@@ -350,14 +350,19 @@ Forgejo には GitHub App に相当する仕組みが無いので、bot は普�
 #### アカウント作成
 
 サイトの管理者の、`write:admin` と `read:user` スコープの token が要る。
-日常使いの `fgj` の token にそれを持たせずに済むよう、`NARIKIRI_ADMIN_TOKEN` から読む。
-設定されていなければ `fgj auth login` 済みの `~/.config/fgj/config.yaml` から読む。管理者のパスワードは要らない。
+`setup token` で、ホストごとに保存しておく。token は端末で聞かれる（パイプで渡せば 1 行目を読む）。管理者のパスワードは要らない。
+
+**設定ファイルのディレクトリを git などで同期しているなら、先に `admin_config.yaml` を除いておく。** サイト全体を操作できる token が入る。
+`git check-ignore -q admin_config.yaml` が 0 で終われば、除けている。
 
 ```bash
-read -rs NARIKIRI_ADMIN_TOKEN && export NARIKIRI_ADMIN_TOKEN
+narikiri setup token --host code.ledyba.org
 narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
-unset NARIKIRI_ADMIN_TOKEN
 ```
+
+- 保存先は、`config.yaml` と同じディレクトリの `admin_config.yaml`。権限の扱いは [`config.yaml` と同じ](#設定ファイルの権限)
+- 保存したくなければ、環境変数 `NARIKIRI_ADMIN_TOKEN` で渡す。両方あれば、環境変数を使う
+- `fgj` の設定にある token は使わない。日常使いの token に、管理者の権限を持たせずに済む
 
 `setup` は、次の順に行う。
 
@@ -392,6 +397,7 @@ narikiri resolve sakurai-koto   # 宛先と名義の判定結果（トークン�
 narikiri token   sakurai-koto   # 認証トークンを出す（値が端末に残る）
 narikiri grant   sakurai-koto --repo <owner>/<repo>   # Forgejo の collaborator に追加
 narikiri list                   # キャラクターと設定済みホスト
+narikiri setup token --host <host>   # Forgejo の管理者の token を保存
 narikiri selfupgrade            # narikiri 自身を最新リリースに更新
 ```
 
