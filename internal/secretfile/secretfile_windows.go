@@ -260,7 +260,6 @@ func Check(path string) error {
 	// 継承された ACE（INHERITED_ACE）が混じっていたら、ファイルだけ直しても
 	// 親ディレクトリの DACL がそのままなので、次に config.yaml が作り直された
 	// ときに戻ることも案内する。
-	var extra []*windows.SID
 	var reasons []string
 	var unknownTypes []string
 	var inherited bool
@@ -299,17 +298,19 @@ func Check(path string) error {
 		if ace.Header.AceFlags&windows.INHERITED_ACE != 0 {
 			inherited = true
 		}
-		if containsSID(extra, sid) {
-			continue
+		reason := describeSID(sid)
+		if ace.Header.AceType == accessAllowedCallbackACEType {
+			reason += "（条件付き）"
 		}
-		extra = append(extra, sid)
-		reasons = append(reasons, describeSID(sid))
+		if !slices.Contains(reasons, reason) {
+			reasons = append(reasons, reason)
+		}
 	}
 	var unknown string
 	if len(unknownTypes) > 0 {
 		unknown = fmt.Sprintf("解釈できない型の ACE がある: %s", strings.Join(unknownTypes, ", "))
 	}
-	if len(extra) > 0 {
+	if len(reasons) > 0 {
 		problem := fmt.Sprintf("所有者以外から触れる（%s に許可 ACE がある）", strings.Join(reasons, ", "))
 		if unknown != "" {
 			problem += "。" + unknown

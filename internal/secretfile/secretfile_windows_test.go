@@ -177,14 +177,15 @@ func TestCheckAceTypes(t *testing.T) {
 		wantTypes []uint8
 		wantInErr []string // 空なら Check が通る
 	}{
-		{"条件付き許可・許可対象外", xaEveryone, false, []uint8{accessAllowedCallbackACEType}, []string{touchable, "S-1-1-0"}},
+		{"条件付き許可・許可対象外", xaEveryone, false, []uint8{accessAllowedCallbackACEType}, []string{touchable, "S-1-1-0)（条件付き）"}},
 		{"条件付き許可・自分", xaSelf, false, []uint8{accessAllowedCallbackACEType}, nil},
 		{"条件付き許可・継承", strings.Replace(xaEveryone, "XA;;", "XA;OICI;", 1), true, []uint8{accessAllowedCallbackACEType}, []string{touchable, "S-1-1-0", "親ディレクトリから継承"}},
 		{"object 系の許可・許可対象外", oaEveryone, false, []uint8{accessAllowedObjectACEType}, []string{undetermined, "0x05"}},
 		{"object 系の許可・自分", oaSelf, false, []uint8{accessAllowedObjectACEType}, []string{undetermined, "0x05"}},
 		{"object 系の許可・継承", strings.Replace(oaEveryone, "OA;;", "OA;OICI;", 1), true, []uint8{accessAllowedObjectACEType}, []string{undetermined, "0x05", "親ディレクトリから継承"}},
 		{"条件付き許可と object 系の許可", xaEveryone + oaEveryone, false, []uint8{accessAllowedCallbackACEType, accessAllowedObjectACEType}, []string{touchable, "S-1-1-0", "0x05"}},
-		{"拒否", "(D;;FW;;;" + unmappedSID + ")(XD;;FW;;;" + unmappedSID + ";" + cond + ")", false, []uint8{windows.ACCESS_DENIED_ACE_TYPE, accessDeniedCallbackACEType}, nil},
+		{"拒否", "(D;;FW;;;" + unmappedSID + ")(XD;;FW;;;" + unmappedSID + ";" + cond + ")(OD;;FW;" + guid + ";;" + unmappedSID + ")", false, []uint8{windows.ACCESS_DENIED_ACE_TYPE, accessDeniedCallbackACEType, accessDeniedObjectACEType}, nil},
+		{"通常の許可と条件付き許可", "(A;;FR;;;WD)" + xaEveryone, false, []uint8{windows.ACCESS_ALLOWED_ACE_TYPE, accessAllowedCallbackACEType}, []string{touchable, "S-1-1-0), ", "S-1-1-0)（条件付き）"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
