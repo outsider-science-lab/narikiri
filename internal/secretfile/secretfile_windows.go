@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -194,11 +195,27 @@ func describeSID(sid *windows.SID) string {
 	return sid.String()
 }
 
+// x/sys/windows に無い ACE の型。値は MS-DTYP の ACE_HEADER による。
+const (
+	systemAuditACEType                = 0x02
+	accessAllowedObjectACEType        = 0x05
+	accessDeniedObjectACEType         = 0x06
+	systemAuditObjectACEType          = 0x07
+	accessAllowedCallbackACEType      = 0x09
+	accessDeniedCallbackACEType       = 0x0A
+	accessDeniedCallbackObjectACEType = 0x0C
+	systemAuditCallbackACEType        = 0x0D
+	systemAuditCallbackObjectACEType  = 0x0F
+)
+
 // Check は path の所有者・DACL を検査し、所有者・SYSTEM・Administrators 以外が
 // 触れる状態なら直し方を添えてエラーにする。OpenSSH の秘密鍵検査に倣い、
 // 読み取りだけを許す ACE も通さない（config.yaml は秘密鍵と同格）。
 // ファイルに inherit-only（`(IO)`）の ACE が載っているのは異常なので、これも
 // 除外しない。
+//
+// 許可し得るのに解釈しない型の ACE（object 系の許可や未知の型）があれば、安全かどうかを
+// 判断できないので、これもエラーにする。
 //
 // GetNamedSecurityInfo 自体が失敗した場合（非 NTFS ボリュームなど）も、
 // 区別せずそのままエラーを返す。
@@ -237,7 +254,7 @@ func Check(path string) error {
 		return fmt.Errorf("%s の DACL を読めない: %w", path, err)
 	}
 	if dacl == nil {
-		return insecureError(path, false, "DACL が無い（誰でもアクセスできる）")
+		return insecureError(path, false, "所有者以外から触れる（DACL が無く、誰でもアクセスできる）")
 	}
 	// 見つかった許可対象外の trustee は、途中で止めず全部集めてエラーに載せる。
 	// 継承された ACE（INHERITED_ACE）が混じっていたら、ファイルだけ直しても
@@ -245,16 +262,32 @@ func Check(path string) error {
 	// ときに戻ることも案内する。
 	var extra []*windows.SID
 	var reasons []string
+	var unknownTypes []string
 	var inherited bool
 	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
 			return fmt.Errorf("%s の ACE を読めない: %w", path, err)
 		}
-		// TODO(https://code.ledyba.org/outsider-science-lab/narikiri/issues/18): ACCESS_ALLOWED_ACE_TYPE 以外はまとめて読み飛ばしている。
-		// deny 系は無視してよいが、callback/object 系など許可し得る型も一緒に
-		// 飛ばしてしまうので、そこに許可が書かれていると検査をすり抜ける。
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+		switch ace.Header.AceType {
+		case windows.ACCESS_ALLOWED_ACE_TYPE, accessAllowedCallbackACEType:
+			// callback 系（条件付き ACE）は、SID の後ろに条件式が付くほかは通常の許可と
+			// 同じ並び。条件は評価せず、成り立ち得るものとして扱う。
+		case windows.ACCESS_DENIED_ACE_TYPE, accessDeniedObjectACEType,
+			accessDeniedCallbackACEType, accessDeniedCallbackObjectACEType,
+			systemAuditACEType, systemAuditObjectACEType,
+			systemAuditCallbackACEType, systemAuditCallbackObjectACEType:
+			// 拒否と監査は、アクセスを許さない。
+			continue
+		default:
+			// object 系の許可は SID の前に可変長の GUID が入るので、SidStart では読めない。
+			// ファイルに載るのは異常なので、解釈せずに未知の型と同じく止める。
+			if ace.Header.AceFlags&windows.INHERITED_ACE != 0 {
+				inherited = true
+			}
+			if aceType := fmt.Sprintf("0x%02x", ace.Header.AceType); !slices.Contains(unknownTypes, aceType) {
+				unknownTypes = append(unknownTypes, aceType)
+			}
 			continue
 		}
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
@@ -272,13 +305,25 @@ func Check(path string) error {
 		extra = append(extra, sid)
 		reasons = append(reasons, describeSID(sid))
 	}
+	var unknown string
+	if len(unknownTypes) > 0 {
+		unknown = fmt.Sprintf("解釈できない型の ACE がある: %s", strings.Join(unknownTypes, ", "))
+	}
 	if len(extra) > 0 {
-		return insecureError(path, inherited, fmt.Sprintf("%s に許可 ACE がある", strings.Join(reasons, ", ")))
+		problem := fmt.Sprintf("所有者以外から触れる（%s に許可 ACE がある）", strings.Join(reasons, ", "))
+		if unknown != "" {
+			problem += "。" + unknown
+		}
+		return insecureError(path, inherited, problem)
+	}
+	if unknown != "" {
+		return insecureError(path, inherited, fmt.Sprintf("所有者以外から触れないと確かめられない（%s）", unknown))
 	}
 	return nil
 }
 
 // insecureError は Check の失敗を、直し方（icacls コマンド）を添えて返す。
+// problem は、path の何が問題か（「所有者以外から触れる（…）」など）。
 // コマンドはアカウント名ではなく SID リテラルで出す（%USERNAME% は pwsh では
 // 展開されず、グループ名はロケール依存のため）。/grant:r の対象は所有者ではなく
 // 現在のユーザー（self）にする。owner をそのまま使うと、所有者が
@@ -293,23 +338,23 @@ func Check(path string) error {
 // /reset はほかの指定と併用できないので、コマンドは 2 行に分かれる。1 行目の直後は
 // 親から継承した ACL だけになるので、親のほうが緩ければ 2 行目までの間は許可が広がり、
 // 所有者が自分でなく、継承でも自分に権限が付かなければ、2 行目が拒否されうる。
-// inherited は、許可対象外の ACE の中に継承された ACE が含まれていたか。含まれていれば、
+// inherited は、許可対象外か解釈できない ACE の中に継承された ACE が含まれていたか。含まれていれば、
 // ファイルだけ直しても次の同期（git pull など）で緩さが戻るので、親ディレクトリを
 // 直すコマンドも併せて案内する。ディレクトリの DACL を変えると、中のファイルが継承
 // している ACE も変わる（1 行目の直後は、さらに上のディレクトリの緩さも伝わりうる）。
 // ファイルを先に直して継承を切っておけば、その影響を受けない。
-func insecureError(path string, inherited bool, reason string) error {
+func insecureError(path string, inherited bool, problem string) error {
 	self, err := currentUserSID()
 	if err != nil {
-		return fmt.Errorf("%s が所有者以外から触れる（%s）が、直し方を組めない: %w", path, reason, err)
+		return fmt.Errorf("%s が%s。直し方を組めない: %w", path, problem, err)
 	}
 	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
 	if err != nil {
-		return fmt.Errorf("%s が所有者以外から触れる（%s）が、直し方を組めない: %w", path, reason, err)
+		return fmt.Errorf("%s が%s。直し方を組めない: %w", path, problem, err)
 	}
 	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
 	if err != nil {
-		return fmt.Errorf("%s が所有者以外から触れる（%s）が、直し方を組めない: %w", path, reason, err)
+		return fmt.Errorf("%s が%s。直し方を組めない: %w", path, problem, err)
 	}
 	// perm は、付ける権限。ディレクトリでは継承の指定も含める。
 	fixCommands := func(target, perm string) string {
@@ -317,11 +362,11 @@ func insecureError(path string, inherited bool, reason string) error {
 			"icacls \"%[1]s\" /inheritance:r /grant:r \"*%[3]s:%[2]s\" \"*%[4]s:%[2]s\" \"*%[5]s:%[2]s\"",
 			target, perm, system, admins, self)
 	}
-	msg := fmt.Sprintf("%s が所有者以外から触れる（%s）。次の 2 行を続けて実行して直す（1 行目だけで止めると、かえって緩くなることがある）:\n%s",
-		path, reason, fixCommands(path, "(F)"))
+	msg := fmt.Sprintf("%s が%s。次の 2 行を続けて実行して直す（1 行目だけで止めると、かえって緩くなることがある）:\n%s",
+		path, problem, fixCommands(path, "(F)"))
 	if inherited {
 		// (OI)(CI) で、中に作られるファイルへの継承を続けさせる。
-		msg += "\nこれは親ディレクトリから継承された許可なので、ディレクトリ側も締めないと" +
+		msg += "\nこれは親ディレクトリから継承された ACE なので、ディレクトリ側も締めないと" +
 			"次に config.yaml が作り直されたとき（git pull など）に戻る。" +
 			"続けて次の 2 行も同じように実行する:\n" +
 			fixCommands(filepath.Dir(path), "(OI)(CI)(F)")
