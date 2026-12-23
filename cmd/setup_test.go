@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -114,7 +115,7 @@ func setHome(t *testing.T, home string) {
 	t.Setenv("USERPROFILE", home)
 }
 
-// loadFgjHost は fgj の設定ファイルから user / token / api_protocol を読む。
+// loadFgjHost は fgj の設定ファイルから token / api_protocol を読む。
 // api_protocol が無いホストでは空文字を返す（apiScheme 側で https にフォールバックする）。
 func TestLoadFgjHost(t *testing.T) {
 	writeFgjConfig(t, `
@@ -128,20 +129,20 @@ hosts:
     token: tok-nagi
 `)
 
-	user, token, protocol, err := loadFgjHost("code.ledyba.org")
+	token, protocol, err := loadFgjHost("code.ledyba.org")
 	if err != nil {
 		t.Fatalf("loadFgjHost() error = %v", err)
 	}
-	if user != "koto" || token != "tok-koto" || protocol != "http" {
-		t.Errorf("loadFgjHost() = (%q, %q, %q), want (koto, tok-koto, http)", user, token, protocol)
+	if token != "tok-koto" || protocol != "http" {
+		t.Errorf("loadFgjHost() = (%q, %q), want (tok-koto, http)", token, protocol)
 	}
 
-	user, token, protocol, err = loadFgjHost("github.com")
+	token, protocol, err = loadFgjHost("github.com")
 	if err != nil {
 		t.Fatalf("loadFgjHost() error = %v", err)
 	}
-	if user != "nagi" || token != "tok-nagi" || protocol != "" {
-		t.Errorf("loadFgjHost() = (%q, %q, %q), want (nagi, tok-nagi, \"\")", user, token, protocol)
+	if token != "tok-nagi" || protocol != "" {
+		t.Errorf("loadFgjHost() = (%q, %q), want (tok-nagi, \"\")", token, protocol)
 	}
 }
 
@@ -179,14 +180,26 @@ func TestAPISchemeWithoutConfig(t *testing.T) {
 	}
 }
 
+// botPassword は、setupForgejoTestEnv のサーバーが最後に受け取った、bot の新しいパスワード。
+var botPassword string
+
 // setupForgejoTestEnv は setupForgejo を httptest サーバーに対して実行する環境を整える。
 // flagHost をサーバーのアドレスに差し替え、fgj config に api_protocol: http を書き、
-// 認証情報は環境変数で渡してプロンプトを避ける。
+// admin の token は環境変数で渡す。bot のパスワードの変更にはサーバーが応える。
 func setupForgejoTestEnv(t *testing.T, handler http.HandlerFunc) *config.Character {
 	t.Helper()
 	// NewClient はバージョン確認で GET /api/v1/version を叩く（SDK のハンドシェイク）ので、
 	// 各テストの handler が /api/v1/version に応答する必要がある。
-	server := httptest.NewServer(handler)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && r.URL.Path == "/api/v1/admin/users/koto" {
+			var req struct{ Password string }
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			botPassword = req.Password
+			_, _ = w.Write([]byte(`{"id":1,"login":"koto"}`))
+			return
+		}
+		handler(w, r)
+	}))
 	t.Cleanup(server.Close)
 
 	saved := flagHost
@@ -200,8 +213,6 @@ func setupForgejoTestEnv(t *testing.T, handler http.HandlerFunc) *config.Charact
 	// ホストキーは 127.0.0.1:PORT 形式（コロンを含む）なので %q で引用する。
 	writeFgjConfig(t, fmt.Sprintf("hosts:\n  %q:\n    api_protocol: http\n", flagHost))
 	t.Setenv("NARIKIRI_ADMIN_TOKEN", "admin-tok")
-	t.Setenv("NARIKIRI_ADMIN_LOGIN", "ledyba")
-	t.Setenv("NARIKIRI_ADMIN_PASSWORD", "s3cret-pass")
 
 	return &config.Character{Name: "koto"}
 }
@@ -216,7 +227,7 @@ func TestSetupForgejoToken401HidesPassword(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":1,"login":"koto"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/users/koto/tokens":
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"message":"user's password is invalid [uid: 1, name: ledyba]\naccess token does not exist [sha: s3cret-pass]\ntask with token \"s3cret-pass\": resource does not exist"}`))
+			_, _ = w.Write([]byte(strings.ReplaceAll(`{"message":"user's password is invalid [uid: 1, name: ledyba]\naccess token does not exist [sha: s3cret-pass]\ntask with token \"s3cret-pass\": resource does not exist"}`, "s3cret-pass", botPassword)))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/version":
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"version":"11.0.4"}`))
@@ -227,15 +238,15 @@ func TestSetupForgejoToken401HidesPassword(t *testing.T) {
 	}
 	c := setupForgejoTestEnv(t, handler)
 
-	_, err := setupForgejo(noopCmd(t), c)
+	_, _, err := setupForgejo(noopCmd(t), c)
 	if err == nil {
 		t.Fatal("setupForgejo() = nil, want 401")
 	}
 	got := err.Error()
-	if strings.Contains(got, "s3cret-pass") {
+	if botPassword == "" || strings.Contains(got, botPassword) {
 		t.Errorf("エラーメッセージにパスワードが漏れた: %q", got)
 	}
-	for _, want := range []string{"token を発行できない", "NARIKIRI_ADMIN_LOGIN", "NARIKIRI_ADMIN_PASSWORD"} {
+	for _, want := range []string{"token を発行できない", "二要素認証"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("エラーメッセージ %q に %q が無い", got, want)
 		}
@@ -263,7 +274,7 @@ func TestSetupForgejoAdminCreate401HidesToken(t *testing.T) {
 	}
 	c := setupForgejoTestEnv(t, handler)
 
-	_, err := setupForgejo(noopCmd(t), c)
+	_, _, err := setupForgejo(noopCmd(t), c)
 	if err == nil {
 		t.Fatal("setupForgejo() = nil, want 401")
 	}
@@ -298,7 +309,7 @@ func TestSetupForgejoNon401KeepsCause(t *testing.T) {
 	}
 	c := setupForgejoTestEnv(t, handler)
 
-	_, err := setupForgejo(noopCmd(t), c)
+	_, _, err := setupForgejo(noopCmd(t), c)
 	if err == nil {
 		t.Fatal("setupForgejo() = nil, want error")
 	}
@@ -316,7 +327,7 @@ func TestSetupForgejoNewClientBasicAuth401HidesPassword(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/version":
 			if strings.HasPrefix(r.Header.Get("Authorization"), "Basic ") {
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"message":"user's password is invalid [uid: 1, name: ledyba]\naccess token does not exist [sha: s3cret-pass]\ntask with token \"s3cret-pass\": resource does not exist"}`))
+				_, _ = w.Write([]byte(strings.ReplaceAll(`{"message":"user's password is invalid [uid: 1, name: ledyba]\naccess token does not exist [sha: s3cret-pass]\ntask with token \"s3cret-pass\": resource does not exist"}`, "s3cret-pass", botPassword)))
 				return
 			}
 			w.WriteHeader(http.StatusOK)
@@ -331,15 +342,15 @@ func TestSetupForgejoNewClientBasicAuth401HidesPassword(t *testing.T) {
 	}
 	c := setupForgejoTestEnv(t, handler)
 
-	_, err := setupForgejo(noopCmd(t), c)
+	_, _, err := setupForgejo(noopCmd(t), c)
 	if err == nil {
 		t.Fatal("setupForgejo() = nil, want error")
 	}
 	got := err.Error()
-	if strings.Contains(got, "s3cret-pass") {
+	if botPassword == "" || strings.Contains(got, botPassword) {
 		t.Errorf("エラーメッセージにパスワードが漏れた: %q", got)
 	}
-	for _, want := range []string{"token を発行できない", "NARIKIRI_ADMIN_LOGIN", "NARIKIRI_ADMIN_PASSWORD"} {
+	for _, want := range []string{"token を発行できない", "二要素認証"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("エラーメッセージ %q に %q が無い", got, want)
 		}
@@ -361,7 +372,7 @@ func TestSetupForgejoAdminNewClient401HidesToken(t *testing.T) {
 	}
 	c := setupForgejoTestEnv(t, handler)
 
-	_, err := setupForgejo(noopCmd(t), c)
+	_, _, err := setupForgejo(noopCmd(t), c)
 	if err == nil {
 		t.Fatal("setupForgejo() = nil, want error")
 	}
@@ -407,7 +418,7 @@ func TestSetupForgejoReissue(t *testing.T) {
 		wantOutput   string
 	}{
 		{"設定にある token を消す", oldToken, "koto", http.StatusNoContent, []string{"/api/v1/users/koto/tokens/1"}, "前の token を消した"},
-		{"--login を変えたら、前のアカウントから消す", oldToken, "old-koto", http.StatusNoContent, []string{"/api/v1/users/old-koto/tokens/1"}, "前の token を消した"},
+		{"--login を変えたら、残った場所を知らせる", oldToken, "old-koto", http.StatusNoContent, nil, "old-koto のアカウントに残っている"},
 		{"設定に無ければ、何も消さない", "", "", http.StatusNoContent, nil, "token を発行した"},
 		{"設定の token がフォージに無ければ、何も消さない", "0000000000000000000000000000000099999999", "koto", http.StatusNoContent, nil, "見つからない"},
 		{"消せなくても、新しい token は残る", oldToken, "koto", http.StatusInternalServerError, []string{"/api/v1/users/koto/tokens/1"}, "前の token を消せない"},
@@ -435,14 +446,18 @@ func TestSetupForgejoReissue(t *testing.T) {
 			var deleted []string
 			setupForgejoTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
 				const tokensPath = "/api/v1/users/koto/tokens"
-				oldPath := "/api/v1/users/" + tt.oldLogin + "/tokens"
+				if strings.HasPrefix(r.URL.Path, tokensPath) {
+					if user, pass, _ := r.BasicAuth(); user != "koto" || pass != botPassword {
+						t.Errorf("%s %s: bot 自身のパスワードで認証していない", r.Method, r.URL.Path)
+					}
+				}
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/version":
 					_, _ = w.Write([]byte(`{"version":"17.0.4"}`))
 				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/koto":
 					_, _ = w.Write([]byte(`{"id":1,"login":"koto"}`))
-				case r.Method == http.MethodGet && r.URL.Path == oldPath && r.Header.Get("Sudo") == tt.oldLogin:
+				case r.Method == http.MethodGet && r.URL.Path == tokensPath:
 					_ = json.NewEncoder(w).Encode(tokens)
 				case r.Method == http.MethodPost && r.URL.Path == tokensPath:
 					var req struct {
@@ -461,7 +476,7 @@ func TestSetupForgejoReissue(t *testing.T) {
 					tok.Sha1 = newToken
 					w.WriteHeader(http.StatusCreated)
 					_ = json.NewEncoder(w).Encode(tok)
-				case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, oldPath+"/") && r.Header.Get("Sudo") == tt.oldLogin:
+				case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, tokensPath+"/"):
 					if got := savedToken(); got != newToken {
 						t.Errorf("消す時点で、設定の token = %q, want %q", got, newToken)
 					}
@@ -498,5 +513,63 @@ func TestSetupForgejoReissue(t *testing.T) {
 				t.Errorf("出力 %q に %q が無い", out.String(), tt.wantOutput)
 			}
 		})
+	}
+}
+
+// アカウントを使えないときは、パスワードの変更も、アカウントの作成もしない。
+func TestSetupForgejoRefusesAccount(t *testing.T) {
+	tests := []struct {
+		testName string
+		status   int
+		body     string
+		want     string
+	}{
+		{"管理者のアカウント", http.StatusOK, `{"id":1,"login":"koto","is_admin":true}`, "管理者のアカウント"},
+		{"有無を調べられない", http.StatusForbidden, `{"message":"token does not have at least one of required scope(s): [read:user]"}`, "read:user"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.testName, func(t *testing.T) {
+			botPassword = ""
+			c := setupForgejoTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/version":
+					_, _ = w.Write([]byte(`{"version":"17.0.4"}`))
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/koto":
+					w.WriteHeader(tt.status)
+					_, _ = w.Write([]byte(tt.body))
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				}
+			})
+			_, _, err := setupForgejo(noopCmd(t), c)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("setupForgejo() = %v, want %q を含むエラー", err, tt.want)
+			}
+			if botPassword != "" {
+				t.Error("パスワードを変えた")
+			}
+		})
+	}
+}
+
+// パスワードは、代替画面の中だけに出す。
+func TestShowPassword(t *testing.T) {
+	var out bytes.Buffer
+	showPassword(strings.NewReader("\n"), &out, "koto", "s3cret-pass")
+	got := out.String()
+	enter, pass, leave := strings.Index(got, "\x1b[?1049h"), strings.Index(got, "s3cret-pass"), strings.Index(got, "\x1b[?1049l")
+	if enter < 0 || pass < enter || leave < pass {
+		t.Errorf("showPassword() の出力 = %q", got)
+	}
+}
+
+// --show-password は、端末でないと、何もしないうちに止まる。
+func TestShowPasswordNeedsTerminal(t *testing.T) {
+	c := exec.Command(os.Args[0], "--config", filepath.Join(t.TempDir(), "config.yaml"),
+		"setup", "koto", "--host", "forgejo.invalid", "--email", "koto@example.com", "--show-password")
+	c.Env = append(os.Environ(), asNarikiri+"=1")
+	out, err := c.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "対話的な端末で実行する") {
+		t.Errorf("setup --show-password = %v\n%s", err, out)
 	}
 }
