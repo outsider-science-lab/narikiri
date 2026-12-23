@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	forgejo "codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3"
 	"github.com/google/go-github/v88/github"
@@ -51,8 +50,8 @@ personal access token を発行して保存する。write:admin と read:user �
 （NARIKIRI_ADMIN_TOKEN か、fgj auth login で保存したもの）。やり直すと新しい token を発行し、
 設定にあった前の token を消す。
 
-token の発行にはそのアカウントのパスワードが要るので、実行するたびに bot のパスワードを
-ランダムな値に変える。アイコンの設定などでログインするなら、--show-password で表示する。`,
+アイコンの設定などで bot としてログインするなら、--show-password を付ける。bot のパスワードを
+ランダムな値に変えて、端末に一時的に表示する。付けなければ、今あるアカウントのパスワードは変えない。`,
 	Example: `  narikiri setup sakurai-koto --name "sakurai-koto[bot]" --email "123456789+sakurai-koto[bot]@users.noreply.github.com"
   narikiri setup sakurai-koto --host github.com --app-id 1234567 --private-key ~/koto.pem
   narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com`,
@@ -221,10 +220,10 @@ func botLogin(c *config.Character) string {
 
 // setupForgejo は bot アカウントを用意し、token を発行して c に入れる。
 //
-// Forgejo は v11.0.4 (https://codeberg.org/forgejo/forgejo/issues/9070) から、token の発行を、パスワードでの
-// Basic 認証でしか受け付けない。admin のパスワードと sudo では、admin が二要素認証やパスキーを使っていると
-// 通らないので、bot のパスワードをランダムな値に変え、bot 自身として発行する。password は、その値。
-// 変えた後に失敗したときも返す。
+// token は、admin の token だけで使える admin API で扱う（forgejoTokens）。
+//
+// password は、アカウントを作ったか、--show-password でパスワードを変えたときの、新しいパスワード。
+// その後で失敗したときも返す。変えていなければ空。
 //
 // revokeOld は、c に入っていた前の token を消す。新しい token を設定ファイルに書いた後で呼ぶ。
 // 先に消すと、書けなかったときに使える token が無くなる。前の token が無ければ nil。
@@ -248,7 +247,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, rev
 	}
 
 	out := cmd.OutOrStdout()
-	password, err = randomPassword()
+	newPassword, err := randomPassword()
 	if err != nil {
 		return "", nil, err
 	}
@@ -263,11 +262,11 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, rev
 		if fullName == "" {
 			fullName = login
 		}
-		user, resp, err := admin.AdminCreateUser(forgejo.CreateUserOption{
+		user, resp, err = admin.AdminCreateUser(forgejo.CreateUserOption{
 			Username:           login,
 			FullName:           fullName,
 			Email:              setupEmail,
-			Password:           password,
+			Password:           newPassword,
 			MustChangePassword: &mustChange,
 		})
 		if err != nil {
@@ -278,54 +277,38 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, rev
 			}
 			return "", nil, fmt.Errorf("bot アカウントを作れない（%s に write:admin スコープの token を入れる）: %w", adminTokenEnv, err)
 		}
+		password = newPassword
 		fmt.Fprintf(out, "bot アカウントを作ったでケロ🐸: %s (id=%d)\n", user.UserName, user.ID)
 	} else {
 		fmt.Fprintf(out, "bot アカウントは既にあるでケロ🐸: %s (id=%d)\n", user.UserName, user.ID)
-		// --login の間違いで、人間のパスワードを変えない。
+		// --login の間違いで、人間の token を作ったり、パスワードを変えたりしない。
 		if user.IsAdmin {
-			return "", nil, fmt.Errorf("%s は管理者のアカウントなので、bot として使えない（setup は bot のパスワードを変える）", login)
+			return "", nil, fmt.Errorf("%s は管理者のアカウントなので、bot として使えない", login)
 		}
 		if !strings.EqualFold(user.Email, setupEmail) {
-			return "", nil, fmt.Errorf("%s に登録されているアドレスは %s で、--email と違う。別人のアカウントでなければ、--email に登録されているアドレスを渡す（setup は bot のパスワードを変える）", login, user.Email)
+			return "", nil, fmt.Errorf("%s に登録されているアドレスは %s で、--email と違う。別人のアカウントでなければ、--email に登録されているアドレスを渡す", login, user.Email)
 		}
-		resp, err := admin.AdminEditUser(login, forgejo.EditUserOption{
-			SourceID:           user.SourceID,
-			LoginName:          user.LoginName,
-			Password:           password,
-			MustChangePassword: &mustChange,
-		})
-		if err != nil {
-			if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-				return "", nil, fmt.Errorf("bot のパスワードを変えられない（%s の token が無効）", adminTokenEnv)
+		if setupShowPass {
+			resp, err := admin.AdminEditUser(login, forgejo.EditUserOption{
+				SourceID:           user.SourceID,
+				LoginName:          user.LoginName,
+				Password:           newPassword,
+				MustChangePassword: &mustChange,
+			})
+			if err != nil {
+				if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+					return "", nil, fmt.Errorf("bot のパスワードを変えられない（%s の token が無効）", adminTokenEnv)
+				}
+				return "", nil, fmt.Errorf("bot のパスワードを変えられない（%s に write:admin スコープの token を入れる）: %w", adminTokenEnv, err)
 			}
-			return "", nil, fmt.Errorf("bot のパスワードを変えられない（%s に write:admin スコープの token を入れる）: %w", adminTokenEnv, err)
-		}
-		fmt.Fprintln(out, "bot のパスワードを新しくしたでケロ🐸")
-		if !setupShowPass {
-			fmt.Fprintln(out, "ログインするなら、--show-password を付けてやり直すと表示する")
+			password = newPassword
+			fmt.Fprintln(out, "bot のパスワードを新しくしたでケロ🐸")
 		}
 	}
 
-	// 401 のメッセージには、送ったパスワードがそのまま含まれる
-	// （https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので、SDK の生メッセージは出さない。
-	errLogin := fmt.Errorf("token を発行できない（%s のパスワードは変わったが、それでログインできない。二要素認証かパスキーがあれば、--show-password を付けてやり直し、表示されたパスワードでログインして外す）", login)
-	asBot, err := forgejo.NewClient(base, forgejo.SetBasicAuth(login, password))
+	tokens := &forgejoTokens{base: base, adminToken: adminToken, login: login}
+	token, err := tokens.create()
 	if err != nil {
-		return password, nil, errLogin
-	}
-	token, resp, err := asBot.CreateAccessToken(login, forgejo.CreateAccessTokenOption{
-		// 同じ名前の token があると、Forgejo は発行を断る。
-		Name: "narikiri-" + time.Now().UTC().Format("20060102-150405"),
-		Scopes: []forgejo.AccessTokenScope{
-			forgejo.AccessTokenScopeRepositoryWrite,
-			forgejo.AccessTokenScopeIssueWrite,
-			forgejo.AccessTokenScopeUserRead,
-		},
-	})
-	if err != nil {
-		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-			return password, nil, errLogin
-		}
 		return password, nil, fmt.Errorf("token を発行できない: %w", err)
 	}
 
@@ -335,7 +318,7 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, rev
 				fmt.Fprintf(out, "前の token は %s のアカウントに残っている。要らなければ、そのアカウントにログインして消す\n", old.Login)
 				return
 			}
-			revokeForgejoToken(out, asBot, login, old.Token)
+			revokeForgejoToken(out, tokens, old.Token)
 		}
 	}
 	if c.Forges == nil {
@@ -361,11 +344,10 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, rev
 //
 // 新しい token はもう使えるので、消せなくても setup は失敗にせず、手で消すように知らせる。
 // ほかの token には触らない。別の PC の設定で使っているかもしれない。
-func revokeForgejoToken(out io.Writer, asBot *forgejo.Client, login, token string) {
-	tokens, _, err := asBot.ListAccessTokens(login, forgejo.ListAccessTokensOptions{ListOptions: forgejo.ListOptions{PageSize: 50}})
+func revokeForgejoToken(out io.Writer, api *forgejoTokens, token string) {
+	tokens, err := api.list()
 	if err != nil {
-		// 401 のメッセージにはパスワードが含まれる（https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので、err は出さない。
-		fmt.Fprintf(out, "前の token を消せない（%s の token の一覧を取れない）。Forgejo に残っているので、手で消す\n", login)
+		fmt.Fprintf(out, "前の token を消せない（%s の token の一覧を取れない）。Forgejo に残っているので、手で消す: %v\n", api.login, err)
 		return
 	}
 	for _, t := range tokens {
@@ -373,19 +355,19 @@ func revokeForgejoToken(out io.Writer, asBot *forgejo.Client, login, token strin
 		if t.TokenLastEight == "" || !strings.HasSuffix(token, t.TokenLastEight) {
 			continue
 		}
-		if _, err := asBot.DeleteAccessToken(login, t.ID); err != nil {
-			fmt.Fprintf(out, "前の token を消せない。Forgejo に残っているので、手で消す: %s の %s (id=%d)\n", login, t.Name, t.ID)
+		if err := api.delete(t.ID); err != nil {
+			fmt.Fprintf(out, "前の token を消せない。Forgejo に残っているので、手で消す: %s の %s (id=%d): %v\n", api.login, t.Name, t.ID, err)
 			return
 		}
 		fmt.Fprintf(out, "前の token を消したでケロ🐸: %s (id=%d)\n", t.Name, t.ID)
 		return
 	}
-	fmt.Fprintf(out, "前の token は %s の token の一覧に見つからないので、何も消していない\n", login)
+	fmt.Fprintf(out, "前の token は %s の token の一覧に見つからないので、何も消していない\n", api.login)
 }
 
 // showPassword は、bot のパスワードを端末の代替画面に出し、Enter で消す。スクロールバックに残さない。
 func showPassword(in io.Reader, out io.Writer, login, password string) {
-	fmt.Fprintf(out, "\x1b[?1049h\x1b[H%s のパスワード（次に setup を実行すると変わる）:\n\n%s\n\nEnter を押すと消える", login, password)
+	fmt.Fprintf(out, "\x1b[?1049h\x1b[H%s のパスワード（次に --show-password を付けて setup を実行すると変わる）:\n\n%s\n\nEnter を押すと消える", login, password)
 	_, _ = bufio.NewReader(in).ReadString('\n')
 	fmt.Fprint(out, "\x1b[2J\x1b[?1049l")
 }
