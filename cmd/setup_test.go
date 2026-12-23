@@ -2,11 +2,13 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -225,7 +227,7 @@ func TestSetupForgejoToken401HidesPassword(t *testing.T) {
 	}
 	c := setupForgejoTestEnv(t, handler)
 
-	err := setupForgejo(noopCmd(t), c)
+	_, err := setupForgejo(noopCmd(t), c)
 	if err == nil {
 		t.Fatal("setupForgejo() = nil, want 401")
 	}
@@ -261,7 +263,7 @@ func TestSetupForgejoAdminCreate401HidesToken(t *testing.T) {
 	}
 	c := setupForgejoTestEnv(t, handler)
 
-	err := setupForgejo(noopCmd(t), c)
+	_, err := setupForgejo(noopCmd(t), c)
 	if err == nil {
 		t.Fatal("setupForgejo() = nil, want 401")
 	}
@@ -296,7 +298,7 @@ func TestSetupForgejoNon401KeepsCause(t *testing.T) {
 	}
 	c := setupForgejoTestEnv(t, handler)
 
-	err := setupForgejo(noopCmd(t), c)
+	_, err := setupForgejo(noopCmd(t), c)
 	if err == nil {
 		t.Fatal("setupForgejo() = nil, want error")
 	}
@@ -329,7 +331,7 @@ func TestSetupForgejoNewClientBasicAuth401HidesPassword(t *testing.T) {
 	}
 	c := setupForgejoTestEnv(t, handler)
 
-	err := setupForgejo(noopCmd(t), c)
+	_, err := setupForgejo(noopCmd(t), c)
 	if err == nil {
 		t.Fatal("setupForgejo() = nil, want error")
 	}
@@ -359,7 +361,7 @@ func TestSetupForgejoAdminNewClient401HidesToken(t *testing.T) {
 	}
 	c := setupForgejoTestEnv(t, handler)
 
-	err := setupForgejo(noopCmd(t), c)
+	_, err := setupForgejo(noopCmd(t), c)
 	if err == nil {
 		t.Fatal("setupForgejo() = nil, want error")
 	}
@@ -381,4 +383,117 @@ func noopCmd(t *testing.T) *cobra.Command {
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	return cmd
+}
+
+// 発行済みの token があっても、setup をやり直せる。Forgejo は同じ名前の token の発行を 400 で断る。
+//
+// 新しい token を設定ファイルに書いてから、置き換えた token だけを消す。順が逆だと、途中で失敗したときに
+// 使える token が無くなる。ほかの token は、別の PC の設定で使っているかもしれないので残す。
+func TestSetupForgejoReissue(t *testing.T) {
+	type token struct {
+		ID        int64  `json:"id"`
+		Name      string `json:"name"`
+		Sha1      string `json:"sha1,omitempty"`
+		LastEight string `json:"token_last_eight"`
+	}
+	const oldToken, newToken = "0000000000000000000000000000000011111111", "0000000000000000000000000000000033333333"
+
+	tests := []struct {
+		testName     string
+		configured   string // 設定ファイルにある token
+		deleteStatus int
+		wantDeleted  []string
+		wantOutput   string
+	}{
+		{"設定にある token を消す", oldToken, http.StatusNoContent, []string{"/api/v1/users/koto/tokens/1"}, "前の token を消した"},
+		{"設定に無ければ、何も消さない", "", http.StatusNoContent, nil, "token を発行した"},
+		{"設定の token がフォージに無ければ、何も消さない", "0000000000000000000000000000000099999999", http.StatusNoContent, nil, "見つからない"},
+		{"消せなくても、新しい token は残る", oldToken, http.StatusInternalServerError, []string{"/api/v1/users/koto/tokens/1"}, "前の token を消せない"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.testName, func(t *testing.T) {
+			savedPath := configPath
+			t.Cleanup(func() { configPath = savedPath })
+			configPath = filepath.Join(t.TempDir(), "narikiri", "config.yaml")
+			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+
+			tokens := []token{
+				{ID: 1, Name: "narikiri", LastEight: "11111111"},
+				{ID: 2, Name: "another-pc", LastEight: "22222222"},
+			}
+			savedToken := func() string {
+				cfg, err := config.Load(configPath)
+				if err != nil {
+					t.Errorf("設定を読めない: %v", err)
+					return ""
+				}
+				return cfg.Characters["koto"].Forges[flagHost].Token
+			}
+			var deleted []string
+			setupForgejoTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+				const tokensPath = "/api/v1/users/koto/tokens"
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/version":
+					_, _ = w.Write([]byte(`{"version":"17.0.4"}`))
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/koto":
+					_, _ = w.Write([]byte(`{"id":1,"login":"koto"}`))
+				case r.Method == http.MethodGet && r.URL.Path == tokensPath:
+					_ = json.NewEncoder(w).Encode(tokens)
+				case r.Method == http.MethodPost && r.URL.Path == tokensPath:
+					var req struct {
+						Name string `json:"name"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&req)
+					for _, tok := range tokens {
+						if tok.Name == req.Name {
+							w.WriteHeader(http.StatusBadRequest)
+							_, _ = w.Write([]byte(`{"message":"access token name has been used already"}`))
+							return
+						}
+					}
+					tok := token{ID: 3, Name: req.Name, LastEight: "33333333"}
+					tokens = append(tokens, tok)
+					tok.Sha1 = newToken
+					w.WriteHeader(http.StatusCreated)
+					_ = json.NewEncoder(w).Encode(tok)
+				case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, tokensPath+"/"):
+					if got := savedToken(); got != newToken {
+						t.Errorf("消す時点で、設定の token = %q, want %q", got, newToken)
+					}
+					deleted = append(deleted, r.URL.Path)
+					w.WriteHeader(tt.deleteStatus)
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			if tt.configured != "" {
+				cfg := &config.Config{Characters: map[string]*config.Character{"koto": {
+					Name:   "koto",
+					Forges: map[string]*config.Forge{flagHost: {Kind: config.KindForgejo, Login: "koto", UserID: 1, Email: "koto@example.com", Token: tt.configured}},
+				}}}
+				if err := cfg.Save(configPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var out bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&out)
+			if err := setupCmd.RunE(cmd, []string{"koto"}); err != nil {
+				t.Fatalf("setup = %v", err)
+			}
+			if got := savedToken(); got != newToken {
+				t.Errorf("設定の token = %q, want %q", got, newToken)
+			}
+			if !slices.Equal(deleted, tt.wantDeleted) {
+				t.Errorf("消した token = %v, want %v", deleted, tt.wantDeleted)
+			}
+			if !strings.Contains(out.String(), tt.wantOutput) {
+				t.Errorf("出力 %q に %q が無い", out.String(), tt.wantOutput)
+			}
+		})
+	}
 }

@@ -355,6 +355,7 @@ Forgejo には GitHub App に相当する仕組みが無いので、bot は普�
   が要る。ログイン名は `NARIKIRI_ADMIN_LOGIN`（省略時は `~/.config/fgj/config.yaml` の
   `user`）から読む。パスワードは `NARIKIRI_ADMIN_PASSWORD` があればそれを使い、無ければ
   対話的な端末でその場でエコー無しに入力を求める。
+  設定ファイルに前の token があれば、新しい token を書いた後で消す。ほかの token（別の PC で発行したものなど）は残す。
 
 ```bash
 # アカウント作成に要る（既にあれば無くても動く）
