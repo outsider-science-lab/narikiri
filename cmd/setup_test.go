@@ -93,7 +93,7 @@ func TestFetchBotUserID(t *testing.T) {
 }
 
 // writeFgjConfig は $HOME/.config/fgj/config.yaml をテスト用の一時ディレクトリに書き、
-// loadFgjHost がそれを読むようにホームディレクトリを差し替える。
+// apiScheme がそれを読むようにホームディレクトリを差し替える。
 func writeFgjConfig(t *testing.T, content string) {
 	t.Helper()
 	home := t.TempDir()
@@ -113,37 +113,6 @@ func setHome(t *testing.T, home string) {
 	t.Helper()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-}
-
-// loadFgjHost は fgj の設定ファイルから token / api_protocol を読む。
-// api_protocol が無いホストでは空文字を返す（apiScheme 側で https にフォールバックする）。
-func TestLoadFgjHost(t *testing.T) {
-	writeFgjConfig(t, `
-hosts:
-  code.ledyba.org:
-    user: koto
-    token: tok-koto
-    api_protocol: http
-  github.com:
-    user: nagi
-    token: tok-nagi
-`)
-
-	token, protocol, err := loadFgjHost("code.ledyba.org")
-	if err != nil {
-		t.Fatalf("loadFgjHost() error = %v", err)
-	}
-	if token != "tok-koto" || protocol != "http" {
-		t.Errorf("loadFgjHost() = (%q, %q), want (tok-koto, http)", token, protocol)
-	}
-
-	token, protocol, err = loadFgjHost("github.com")
-	if err != nil {
-		t.Fatalf("loadFgjHost() error = %v", err)
-	}
-	if token != "tok-nagi" || protocol != "" {
-		t.Errorf("loadFgjHost() = (%q, %q), want (tok-nagi, \"\")", token, protocol)
-	}
 }
 
 // apiScheme は api_protocol が設定されたホストではそれを使い、
