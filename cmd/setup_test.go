@@ -109,10 +109,14 @@ func writeFgjConfig(t *testing.T, content string) {
 
 // setHome は os.UserHomeDir の返す場所を差し替える。Windows では HOME ではなく
 // USERPROFILE が使われる。
+// 差し替えが効いていなければ、利用者の本物の設定（token を含む）を読む前に止める。
 func setHome(t *testing.T, home string) {
 	t.Helper()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	if got, err := os.UserHomeDir(); err != nil || got != home {
+		t.Fatalf("ホームディレクトリを差し替えられない: os.UserHomeDir() = (%q, %v), want %q", got, err, home)
+	}
 }
 
 // apiScheme は api_protocol が設定されたホストではそれを使い、
