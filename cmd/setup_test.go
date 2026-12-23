@@ -195,7 +195,7 @@ func setupForgejoTestEnv(t *testing.T, handler http.HandlerFunc) *config.Charact
 			var req struct{ Password string }
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			botPassword = req.Password
-			_, _ = w.Write([]byte(`{"id":1,"login":"koto"}`))
+			_, _ = w.Write([]byte(`{"id":1,"login":"koto","email":"koto@example.com"}`))
 			return
 		}
 		handler(w, r)
@@ -224,7 +224,7 @@ func TestSetupForgejoToken401HidesPassword(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/koto":
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"id":1,"login":"koto"}`))
+			_, _ = w.Write([]byte(`{"id":1,"login":"koto","email":"koto@example.com"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/users/koto/tokens":
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(strings.ReplaceAll(`{"message":"user's password is invalid [uid: 1, name: ledyba]\naccess token does not exist [sha: s3cret-pass]\ntask with token \"s3cret-pass\": resource does not exist"}`, "s3cret-pass", botPassword)))
@@ -238,7 +238,11 @@ func TestSetupForgejoToken401HidesPassword(t *testing.T) {
 	}
 	c := setupForgejoTestEnv(t, handler)
 
-	_, _, err := setupForgejo(noopCmd(t), c)
+	password, _, err := setupForgejo(noopCmd(t), c)
+	// 変えた後の失敗なので、--show-password で出せるように返す。
+	if password == "" || password != botPassword {
+		t.Error("変えたパスワードを返していない")
+	}
 	if err == nil {
 		t.Fatal("setupForgejo() = nil, want 401")
 	}
@@ -295,7 +299,7 @@ func TestSetupForgejoNon401KeepsCause(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/koto":
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"id":1,"login":"koto"}`))
+			_, _ = w.Write([]byte(`{"id":1,"login":"koto","email":"koto@example.com"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/users/koto/tokens":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte(`{"message":"boom"}`))
@@ -334,7 +338,7 @@ func TestSetupForgejoNewClientBasicAuth401HidesPassword(t *testing.T) {
 			_, _ = w.Write([]byte(`{"version":"11.0.4"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/koto":
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"id":1,"login":"koto"}`))
+			_, _ = w.Write([]byte(`{"id":1,"login":"koto","email":"koto@example.com"}`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -456,7 +460,7 @@ func TestSetupForgejoReissue(t *testing.T) {
 				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/version":
 					_, _ = w.Write([]byte(`{"version":"17.0.4"}`))
 				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/koto":
-					_, _ = w.Write([]byte(`{"id":1,"login":"koto"}`))
+					_, _ = w.Write([]byte(`{"id":1,"login":"koto","email":"koto@example.com"}`))
 				case r.Method == http.MethodGet && r.URL.Path == tokensPath:
 					_ = json.NewEncoder(w).Encode(tokens)
 				case r.Method == http.MethodPost && r.URL.Path == tokensPath:
@@ -524,7 +528,8 @@ func TestSetupForgejoRefusesAccount(t *testing.T) {
 		body     string
 		want     string
 	}{
-		{"管理者のアカウント", http.StatusOK, `{"id":1,"login":"koto","is_admin":true}`, "管理者のアカウント"},
+		{"管理者のアカウント", http.StatusOK, `{"id":1,"login":"koto","email":"koto@example.com","is_admin":true}`, "管理者のアカウント"},
+		{"--email と違うアドレスのアカウント", http.StatusOK, `{"id":1,"login":"koto","email":"human@example.com"}`, "human@example.com"},
 		{"有無を調べられない", http.StatusForbidden, `{"message":"token does not have at least one of required scope(s): [read:user]"}`, "read:user"},
 	}
 	for _, tt := range tests {

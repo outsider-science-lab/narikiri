@@ -85,8 +85,19 @@ token の発行にはそのアカウントのパスワードが要るので、�
 			if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 				return fmt.Errorf("--show-password は、対話的な端末で実行する")
 			}
+			restore, err := enableEscapes(os.Stdout)
+			if err != nil {
+				return fmt.Errorf("この端末では、表示したパスワードを消せない: %w", err)
+			}
+			defer restore()
 		}
 		var botPassword string
+		defer func() {
+			// 途中で失敗しても、パスワードを変えた後なら出す。
+			if setupShowPass && botPassword != "" {
+				showPassword(os.Stdin, cmd.OutOrStdout(), botLogin(c), botPassword)
+			}
+		}()
 		var revokeOld func()
 		switch {
 		case flagHost == "":
@@ -118,9 +129,6 @@ token の発行にはそのアカウントのパスワードが要るので、�
 			}
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "%s を書いたでケロ🐸\n", configPath)
-		if setupShowPass {
-			showPassword(os.Stdin, cmd.OutOrStdout(), c.Forges[flagHost].Login, botPassword)
-		}
 		return nil
 	},
 }
@@ -203,19 +211,25 @@ func fetchBotUserID(ctx context.Context, cl *github.Client, slug string) (int64,
 	return bot.GetID(), nil
 }
 
+// botLogin は、setup が使う Forgejo のアカウント名を返す。
+func botLogin(c *config.Character) string {
+	if setupLogin != "" {
+		return setupLogin
+	}
+	return c.Name
+}
+
 // setupForgejo は bot アカウントを用意し、token を発行して c に入れる。
 //
 // Forgejo は v11.0.4 (https://codeberg.org/forgejo/forgejo/issues/9070) から、token の発行を、パスワードでの
 // Basic 認証でしか受け付けない。admin のパスワードと sudo では、admin が二要素認証やパスキーを使っていると
 // 通らないので、bot のパスワードをランダムな値に変え、bot 自身として発行する。password は、その値。
+// 変えた後に失敗したときも返す。
 //
 // revokeOld は、c に入っていた前の token を消す。新しい token を設定ファイルに書いた後で呼ぶ。
 // 先に消すと、書けなかったときに使える token が無くなる。前の token が無ければ nil。
 func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, revokeOld func(), err error) {
-	login := setupLogin
-	if login == "" {
-		login = c.Name
-	}
+	login := botLogin(c)
 	if setupEmail == "" {
 		return "", nil, fmt.Errorf("--email が要る（Forgejo はコミットの作者リンクをメールアドレスで判定するので、bot アカウントに登録するアドレスを決める必要がある）")
 	}
@@ -271,6 +285,9 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, rev
 		if user.IsAdmin {
 			return "", nil, fmt.Errorf("%s は管理者のアカウントなので、bot として使えない（setup は bot のパスワードを変える）", login)
 		}
+		if !strings.EqualFold(user.Email, setupEmail) {
+			return "", nil, fmt.Errorf("%s に登録されているアドレスは %s で、--email と違う。別人のアカウントでなければ、--email に登録されているアドレスを渡す（setup は bot のパスワードを変える）", login, user.Email)
+		}
 		resp, err := admin.AdminEditUser(login, forgejo.EditUserOption{
 			SourceID:           user.SourceID,
 			LoginName:          user.LoginName,
@@ -291,10 +308,10 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, rev
 
 	// 401 のメッセージには、送ったパスワードがそのまま含まれる
 	// （https://code.ledyba.org/outsider-science-lab/narikiri/issues/25）ので、SDK の生メッセージは出さない。
-	errLogin := fmt.Errorf("token を発行できない（%s としてパスワードでログインできない。bot に二要素認証かパスキーがあれば外す）", login)
+	errLogin := fmt.Errorf("token を発行できない（%s のパスワードは変わったが、それでログインできない。二要素認証かパスキーがあれば、--show-password を付けてやり直し、表示されたパスワードでログインして外す）", login)
 	asBot, err := forgejo.NewClient(base, forgejo.SetBasicAuth(login, password))
 	if err != nil {
-		return "", nil, errLogin
+		return password, nil, errLogin
 	}
 	token, resp, err := asBot.CreateAccessToken(login, forgejo.CreateAccessTokenOption{
 		// 同じ名前の token があると、Forgejo は発行を断る。
@@ -307,9 +324,9 @@ func setupForgejo(cmd *cobra.Command, c *config.Character) (password string, rev
 	})
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-			return "", nil, errLogin
+			return password, nil, errLogin
 		}
-		return "", nil, fmt.Errorf("token を発行できない: %w", err)
+		return password, nil, fmt.Errorf("token を発行できない: %w", err)
 	}
 
 	if old := c.Forges[flagHost]; old != nil && old.Token != "" {
