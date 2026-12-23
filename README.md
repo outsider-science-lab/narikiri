@@ -328,6 +328,11 @@ Windows で緩さの原因が親ディレクトリからの継承なら、エラ
 narikiri setup sakurai-koto --name "sakurai-koto[bot]" --email "123456789+sakurai-koto[bot]@users.noreply.github.com"
 ```
 
+### bot の権限
+
+GitHub App の権限、Forgejo の token のスコープ、collaborator の権限は、[docs/permissions.md](docs/permissions.md) にまとめてある。
+要る権限の一覧と、確かめる・付ける・変える・取り消す手順がある。
+
 ### Github App
 
 GitHub App は事前に GitHub 側で作り、App ID と秘密鍵を渡す。
