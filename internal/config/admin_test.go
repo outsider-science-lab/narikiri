@@ -36,10 +36,14 @@ func TestAdminTokenRoundTrip(t *testing.T) {
 }
 
 func TestAdminPathIsNextToConfig(t *testing.T) {
-	got := AdminPath(filepath.Join("some", "dir", "config.yaml"))
+	got, err := AdminPath(filepath.Join("some", "dir", "config.yaml"))
 	want := filepath.Join("some", "dir", "admin_config.yaml")
-	if got != want {
-		t.Errorf("AdminPath() = %q, want %q", got, want)
+	if err != nil || got != want {
+		t.Errorf("AdminPath() = (%q, %v), want %q", got, err, want)
+	}
+
+	if got, err := AdminPath(""); err == nil {
+		t.Errorf("AdminPath(\"\") = %q, want エラー", got)
 	}
 }
 

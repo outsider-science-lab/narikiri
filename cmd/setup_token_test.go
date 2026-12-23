@@ -20,6 +20,15 @@ func setConfigPath(t *testing.T) {
 	configPath = filepath.Join(t.TempDir(), "narikiri", "config.yaml")
 }
 
+func adminPath(t *testing.T) string {
+	t.Helper()
+	path, err := config.AdminPath(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // 環境変数、保存した token の順に使う。fgj の設定にある token は、どちらも無くても使わない。
 func TestHumanToken(t *testing.T) {
 	const host = "code.ledyba.org"
@@ -39,7 +48,7 @@ func TestHumanToken(t *testing.T) {
 			writeFgjConfig(t, "hosts:\n  code.ledyba.org:\n    token: fgj-tok\n")
 			t.Setenv(adminTokenEnv, tt.env)
 			if tt.saved != "" {
-				if err := config.SaveAdminToken(config.AdminPath(configPath), host, tt.saved); err != nil {
+				if err := config.SaveAdminToken(adminPath(t), host, tt.saved); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -69,6 +78,7 @@ func TestSetupToken(t *testing.T) {
 		{"無効な token", "admin-tok\n", 401, 401, 401, "token が無効"},
 		{"read:user が無い", "admin-tok\n", 200, 403, 200, "read:user"},
 		{"管理者でないか、admin のスコープが無い", "admin-tok\n", 200, 200, 403, "write:admin"},
+		{"サーバーの失敗を、スコープのせいにしない", "admin-tok\n", 200, 500, 200, "応答が 500"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.testName, func(t *testing.T) {
@@ -96,9 +106,10 @@ func TestSetupToken(t *testing.T) {
 			cmd := &cobra.Command{}
 			cmd.SetIn(strings.NewReader(tt.input))
 			cmd.SetOut(&out)
+			cmd.SetErr(&out)
 			err := setupTokenCmd.RunE(cmd, nil)
 
-			path := config.AdminPath(configPath)
+			path := adminPath(t)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) || strings.Contains(err.Error(), "admin-tok") {
 					t.Errorf("setup token = %v, want %q を含み token を含まないエラー", err, tt.wantErr)
@@ -126,7 +137,7 @@ func TestSetupForgejoNamesSavedToken(t *testing.T) {
 	setConfigPath(t)
 	c := setupForgejoTestEnv(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
 	t.Setenv(adminTokenEnv, "")
-	if err := config.SaveAdminToken(config.AdminPath(configPath), flagHost, "admin-tok"); err != nil {
+	if err := config.SaveAdminToken(adminPath(t), flagHost, "admin-tok"); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err := setupForgejo(noopCmd(t), c)

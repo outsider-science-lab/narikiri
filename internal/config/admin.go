@@ -18,8 +18,13 @@ const adminFileName = "admin_config.yaml"
 //
 // admin token はサイト全体を操作できるので、config.yaml には入れない。run のたびに読まずに済み、
 // 設定を同期するときに、これだけを外せる。
-func AdminPath(configPath string) string {
-	return filepath.Join(filepath.Dir(configPath), adminFileName)
+//
+// configPath が空ならエラーにする。そのまま組むと、作業中のディレクトリに token を書いてしまう。
+func AdminPath(configPath string) (string, error) {
+	if configPath == "" {
+		return "", errors.New("設定ファイルのパスが決まらない（--config で渡す）")
+	}
+	return filepath.Join(filepath.Dir(configPath), adminFileName), nil
 }
 
 // adminConfig は admin_config.yaml の中身。

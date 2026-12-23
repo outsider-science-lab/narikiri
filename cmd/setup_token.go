@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 
@@ -30,6 +31,10 @@ Forgejo で使えることを確かめてから、設定ファイルと同じデ
 		if flagHost == "" || flagHost == "github.com" {
 			return errors.New("--host に Forgejo のホストを渡す")
 		}
+		path, err := config.AdminPath(configPath)
+		if err != nil {
+			return err
+		}
 		token, err := readAdminToken(cmd)
 		if err != nil {
 			return fmt.Errorf("token を読めない: %w", err)
@@ -41,7 +46,6 @@ Forgejo で使えることを確かめてから、設定ファイルと同じデ
 			return err
 		}
 
-		path := config.AdminPath(configPath)
 		if err := config.SaveAdminToken(path, flagHost, token); err != nil {
 			return err
 		}
@@ -58,6 +62,8 @@ func readAdminToken(cmd *cobra.Command) (string, error) {
 		fmt.Fprintln(cmd.ErrOrStderr())
 		return strings.TrimSpace(string(buf)), err
 	}
+	// 擬似コンソールを使わない設定の mintty は、端末なのにパイプに見える。打ち込む前に気づけるようにする。
+	fmt.Fprintln(cmd.ErrOrStderr(), "標準入力から token を読む（端末と判定できなかったので、打ち込むと画面に残る）")
 	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 	if errors.Is(err, io.EOF) {
 		err = nil
@@ -75,13 +81,26 @@ func checkAdminToken(host, token string) error {
 	if err != nil {
 		return fmt.Errorf("%s に接続できないか、token が無効", host)
 	}
-	if _, _, err := client.GetMyUserInfo(); err != nil {
-		return fmt.Errorf("%s でこの token を使えない（read:user スコープが要る）", host)
+	if _, resp, err := client.GetMyUserInfo(); err != nil {
+		return adminTokenError(host, resp, "read:user スコープが要る")
 	}
-	if _, _, err := client.AdminListUsers(forgejo.AdminListUsersOptions{ListOptions: forgejo.ListOptions{PageSize: 1}}); err != nil {
-		return fmt.Errorf("%s の管理者の操作に、この token を使えない（サイトの管理者の、write:admin スコープの token が要る）", host)
+	if _, resp, err := client.AdminListUsers(forgejo.AdminListUsersOptions{ListOptions: forgejo.ListOptions{PageSize: 1}}); err != nil {
+		return adminTokenError(host, resp, "サイトの管理者の、write:admin スコープの token が要る")
 	}
 	return nil
+}
+
+// adminTokenError は、token が悪いのか、サーバーか通信の失敗なのかを分けて伝える。
+func adminTokenError(host string, resp *forgejo.Response, need string) error {
+	switch {
+	case resp == nil || resp.Response == nil:
+		return fmt.Errorf("token を確かめられない（%s から応答が無い）", host)
+	case resp.StatusCode == http.StatusUnauthorized:
+		return fmt.Errorf("%s の token が無効", host)
+	case resp.StatusCode == http.StatusForbidden:
+		return fmt.Errorf("%s でこの token を使えない（%s）", host, need)
+	}
+	return fmt.Errorf("token を確かめられない（%s の応答が %s）", host, resp.Status)
 }
 
 func init() {

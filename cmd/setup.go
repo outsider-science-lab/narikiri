@@ -391,7 +391,10 @@ func humanToken(host string) (token, source string, err error) {
 		return token, adminTokenEnv, nil
 	}
 
-	path := config.AdminPath(configPath)
+	path, err := config.AdminPath(configPath)
+	if err != nil {
+		return "", "", err
+	}
 	token, err = config.LoadAdminToken(path, host)
 	if err != nil {
 		return "", "", err

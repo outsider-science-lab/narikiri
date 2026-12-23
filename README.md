@@ -352,13 +352,15 @@ Forgejo には GitHub App に相当する仕組みが無いので、bot は普�
 サイトの管理者の、`write:admin` と `read:user` スコープの token が要る。
 `setup token` で、ホストごとに保存しておく。token は端末で聞かれる（パイプで渡せば 1 行目を読む）。管理者のパスワードは要らない。
 
+**設定ファイルのディレクトリを git などで同期しているなら、先に `admin_config.yaml` を除いておく。** サイト全体を操作できる token が入る。
+`git check-ignore -q admin_config.yaml` が 0 で終われば、除けている。
+
 ```bash
 narikiri setup token --host code.ledyba.org
 narikiri setup sakurai-koto --host code.ledyba.org --email koto@example.com
 ```
 
 - 保存先は、`config.yaml` と同じディレクトリの `admin_config.yaml`。権限の扱いは [`config.yaml` と同じ](#設定ファイルの権限)
-- **設定ファイルのディレクトリを git などで同期しているなら、`admin_config.yaml` は除く。** サイト全体を操作できる token が入っている
 - 保存したくなければ、環境変数 `NARIKIRI_ADMIN_TOKEN` で渡す。両方あれば、環境変数を使う
 - `fgj` の設定にある token は使わない。日常使いの token に、管理者の権限を持たせずに済む
 
